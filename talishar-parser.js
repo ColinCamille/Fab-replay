@@ -22,7 +22,8 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const SCHEMA_VERSION = 12;  // v12 : héros figé → forme de DÉPART (HERO FORMS) plutôt que forme finale des stats
+  const SCHEMA_VERSION = 13;  // v13 : partie fantôme du lobby (journal vide + stats d'une autre partie, n° vu sur l'UN OU L'AUTRE camp) → health KO
+  // v12 : héros figé → forme de DÉPART (HERO FORMS) plutôt que forme finale des stats
   // v11 : héros figé masqué par un mot courant (« the ») → re-parse LOCAL
   // v10 : partie fantôme (stats d'une autre partie) → health KO ;
   // v9 : héros figé → repli HERO FORMS si log capté sans END GAME STATS → re-parse LOCAL
@@ -1505,12 +1506,23 @@
       [meta.myName, meta.oppName, myName, oppName].forEach(n => {
         if (isUiGarbageName(n)) flagHealth('Nom de joueur suspect « ' + String(n).trim() + ' » (texte d’UI) — capture probablement prise sur l’écran replay/résumé.');
       });
-      // G. Stats de fin d'une AUTRE partie : le grabber (≤ v1.31.5) envoyait,
+      // G. Stats de fin d'une AUTRE partie : le grabber (≤ v1.31.6) envoyait,
       //    depuis le lobby de la partie suivante, le résumé de la précédente sous
       //    le nouveau numéro (game fantôme #2663354 = copie de #2663278).
-      const esGid = endStatsRes.endStats && endStatsRes.endStats.me && endStatsRes.endStats.me.gameId;
-      if (gameId && esGid && esGid !== String(gameId))
-        flagHealth('Capture d’une autre partie : les stats de fin portent le n° ' + esGid + ', pas ' + gameId + ' (partie fantôme).');
+      //    On compare les DEUX camps : quand les stats en cache sont celles d'une
+      //    partie où tu étais l'AUTRE joueur, ton camp est absent du payload et
+      //    seul `opp` porte le n° (cas réel #3037097, stats de #3036827).
+      const es = endStatsRes.endStats || {};
+      const esGids = ['me', 'opp'].map(k => es[k] && es[k].gameId).filter(Boolean);
+      const esForeign = gameId ? esGids.filter(g => g !== String(gameId))[0] : null;
+      if (esForeign)
+        flagHealth('Capture d’une autre partie : les stats de fin portent le n° ' + esForeign + ', pas ' + gameId + ' (partie fantôme).');
+      // H. Stats de fin présentes alors que le journal ne contient AUCUN tour :
+      //    capture prise sur le LOBBY (jet de dé seul) avec les stats héritées de
+      //    la partie précédente — rien d'exploitable, et le n° manque dans
+      //    certains payloads (filet indépendant de G).
+      if ((es.me || es.opp) && realTurns === 0)
+        flagHealth('Journal vide (aucun tour) alors que des stats de fin sont présentes — capture prise sur le lobby, stats d’une autre partie.');
     }
 
     // 12) Assemblage du record normalisé

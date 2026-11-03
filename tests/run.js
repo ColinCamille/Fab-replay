@@ -2883,6 +2883,57 @@ console.log('Grabber pseudos —');
   eq(r.me + '/' + r.opp, 'Ehecalt/winry', 'mergePseudos : symétrique côté adversaire');
 })();
 
+// ---------- Partie FANTÔME du LOBBY (cas réel #3037097) ----------
+// Le grabber 1.31.5 a envoyé, depuis le LOBBY de #3037097 (journal = jet de dé
+// seul), les stats de la partie PRÉCÉDENTE #3036827 restées dans le cache RTK.
+// Particularité par rapport à #2663354 : les stats en cache sont celles d'une
+// partie où TU étais l'autre joueur (myPlayerID 2, stats du joueur 1) → ton camp
+// est absent du payload et seul `opp` porte le n° — le garde-fou v10, qui ne
+// regardait que `me`, ne voyait rien. Deux alertes attendues : n° étranger ET
+// journal vide alors que des stats existent.
+console.log('Partie fantôme du lobby —');
+(function () {
+  const lobby = "=== Talishar game 3037097 — 02/11/2026 20:44:28 ===\n\n"
+    + "\u{1F3B2} NotADoctorYet rolled 6 and You rolled 4. NotADoctorYet chooses who goes first.\n"
+    + "\n=== META ===\nme: (non capté)\nopponent: NotADoctorYet\n"
+    + "my_hero: Arakni, 5L!p3d 7hRu 7h3 cR4X (arakni_5lp3d_7hru_7h3_cr4x)\nopp_hero: Arakni, 5L!p3d 7hRu 7h3 cR4X (jarl_vetreidi)\n"
+    + "\n=== END GAME STATS (Talishar, JSON) ===\n"
+    + JSON.stringify({ myPlayerID: 2, byPlayer: { 1: { gameId: '3036827', winner: 1, result: 1, turns: 15, turnResults: {} } } }) + "\n";
+  const rec = Parser.parse(lobby);
+  assert(rec.health.ok === false, 'lobby fantôme : health KO');
+  assert(rec.health.issues.some(i => /3036827/.test(i) && /autre partie/.test(i)),
+    'lobby fantôme : n° étranger repéré même quand seul le camp ADVERSE porte les stats');
+  assert(rec.health.issues.some(i => /lobby/.test(i)),
+    'lobby fantôme : stats de fin sans aucun tour → capture du lobby');
+  // Contre-épreuve : même partie VRAIMENT jouée (tours + stats du bon n°) → rien.
+  const real = lobby.replace('3036827', '3037097')
+    .replace('\u{1F3B2} NotADoctorYet', "Arakni's turn 1 has begun.\nArakni played Creep\n\u{1F3B2} NotADoctorYet");
+  const recOk = Parser.parse(real);
+  assert(!recOk.health.issues.some(i => /autre partie|lobby/.test(i)), 'partie jouée : aucune alerte fantôme');
+})();
+
+// ---------- Grabber : envoi bloqué depuis le lobby (v1.31.7) ----------
+// Filet indépendant du n° de partie (absent de certains payloads) : des stats de
+// fin alors que le journal n'a AUCUN tour ni action = cache d'une autre partie.
+console.log('Grabber — garde-fou lobby —');
+(function () {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'talishar-log-grabber.user.js'), 'utf8');
+  const grab = name => { const st = src.indexOf('function ' + name); let d = 0, e = src.indexOf('{', st);
+    for (; e < src.length; e++) { const c = src[e]; if (c === '{') d++; else if (c === '}' && --d === 0) { e++; break; } }
+    return src.slice(st, e); };
+  const quality = eval('(function(){ var captured = [], endStats = null, meta = {};\n'
+    + grab('isUiGarbageName') + '\n' + grab('recognizedTurnCount') + '\n' + grab('captureQuality') + '\n'
+    + 'return function (cap, es, m) { captured = cap; endStats = es || null; meta = m || {}; return captureQuality(); };'
+    + ' })()');
+  const diceOnly = ['\u{1F3B2} NotADoctorYet rolled 6 and You rolled 4. NotADoctorYet chooses who goes first.'];
+  const stats = { myPlayerID: 2, byPlayer: { 1: { gameId: '3036827' } } };
+  assert(quality(diceOnly, stats).some(i => /journal est vide/.test(i)),
+    'lobby + stats en cache → envoi bloqué');
+  eq(quality(diceOnly, null).length, 0, 'lobby sans stats (partie à venir) → pas de blocage');
+  const played = diceOnly.concat(["Arakni's turn 1 has begun.", 'Arakni played Creep', 'NotADoctorYet blocked with Codex of Frailty']);
+  eq(quality(played, stats).length, 0, 'partie jouée + stats → envoi autorisé');
+})();
+
 // ---------- Bilan ----------
 console.log('\n' + passed + ' assertions OK, ' + failed + ' échec(s).');
 process.exit(failed ? 1 : 0);
