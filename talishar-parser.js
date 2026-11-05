@@ -22,7 +22,8 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const SCHEMA_VERSION = 13;  // v13 : partie fantôme du lobby (journal vide + stats d'une autre partie, n° vu sur l'UN OU L'AUTRE camp) → health KO
+  const SCHEMA_VERSION = 14;  // v14 : NULLE (winner = 0, « Offer/Claim Draw ») → result.draw, ni victoire ni défaite
+  // v13 : partie fantôme du lobby (journal vide + stats d'une autre partie, n° vu sur l'UN OU L'AUTRE camp) → health KO
   // v12 : héros figé → forme de DÉPART (HERO FORMS) plutôt que forme finale des stats
   // v11 : héros figé masqué par un mot courant (« the ») → re-parse LOCAL
   // v10 : partie fantôme (stats d'une autre partie) → health KO ;
@@ -353,7 +354,11 @@
       // Talishar compare winner/firstPlayer au playerID ; ici le playerID
       // fiable est la CLÉ de byPlayer (le champ d.playerID est souvent absent).
       const idN = Number(pid);
-      const won = (d.winner != null) ? (Number(d.winner) === idN) : (d.result === 1);
+      // NULLE (Talishar ≥ 02/11/2026, « Offer Draw » / « Claim Draw ») :
+      // PlayerWon(0) → winner = 0 pour les DEUX joueurs (SerializeGameResult).
+      // Ni victoire ni défaite : won = null (sinon 0 ≠ n° de joueur → « défaite »).
+      const draw = d.winner != null && Number(d.winner) === 0;
+      const won = draw ? null : (d.winner != null) ? (Number(d.winner) === idN) : (d.result === 1);
       const firstPlayer = (d.firstPlayer != null) ? (Number(d.firstPlayer) === idN) : false;
       const turns = [];
       if (d.turnResults) {
@@ -384,7 +389,7 @@
         charged: +c.charged || 0
       }));
       return {
-        won: won, firstPlayer: firstPlayer,
+        won: won, draw: draw, firstPlayer: firstPlayer,
         nbTurns: d.turns != null ? Number(d.turns) : null,
         yourTime: d.yourTime != null ? +d.yourTime : null,
         totalGameTime: d.totalGameTime != null ? +d.totalGameTime : null,
@@ -1417,7 +1422,13 @@
     // cas où la ligne « X won! » (par nom de héros) est ambiguë et donnait
     // systématiquement « victoire ». On les privilégie quand elles existent.
     const esMe = endStatsRes.endStats && endStatsRes.endStats.me;
-    if (esMe && typeof esMe.won === 'boolean') {
+    // Nulle : stats officielles (winner = 0) ou, sans elles, la ligne serveur
+    // (CoreLogic.php PlayerWon(0) : « The game is a draw! … », précédée de
+    // « 🤝 Player N accepted the draw. » / « … claimed a draw … »).
+    const drawLine = logLines.find(l => /^The game is a draw!/.test(l) || /^🤝 .+ (?:accepted the draw|claimed a draw)/.test(l));
+    if ((esMe && esMe.draw) || (!esMe && drawLine && !wonLine)) {
+      result = { winner: null, loser: null, byConcession: false, iWon: null, draw: true };
+    } else if (esMe && typeof esMe.won === 'boolean') {
       const iWon = esMe.won;
       result = { winner: iWon ? myName : oppName, loser: iWon ? oppName : myName, byConcession: !!concedeLine, iWon };
     } else if (wonLine) {

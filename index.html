@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chain Replay — Analyseur de parties FaB (Talishar)</title>
-<link rel="stylesheet" href="css/style.css?v=214">
+<link rel="stylesheet" href="css/style.css?v=215">
 </head>
 <body>
 
@@ -138,18 +138,18 @@
 <!-- Modules partagés (ordre important : le parseur d'abord).
      ?v=N = cache-bust : à bumper quand on modifie le CSS ou un module JS,
      pour forcer navigateurs (surtout mobiles) à recharger au lieu du cache. -->
-<script src="talishar-parser.js?v=214"></script>
-<script src="js/images.js?v=214"></script>
-<script src="js/db.js?v=214"></script>
-<script src="js/sync.js?v=214"></script>
-<script src="js/replay.js?v=214"></script>
-<script src="js/boardreplay.js?v=214"></script>
-<script src="js/dashboard.js?v=214"></script>
+<script src="talishar-parser.js?v=215"></script>
+<script src="js/images.js?v=215"></script>
+<script src="js/db.js?v=215"></script>
+<script src="js/sync.js?v=215"></script>
+<script src="js/replay.js?v=215"></script>
+<script src="js/boardreplay.js?v=215"></script>
+<script src="js/dashboard.js?v=215"></script>
 <!-- Backend Supabase (option C) : login lien magique + parties privées.
      Additif : sans connexion, l'app fonctionne comme avant. -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="js/cloud-config.js?v=214"></script>
-<script src="js/cloud.js?v=214"></script>
+<script src="js/cloud-config.js?v=215"></script>
+<script src="js/cloud.js?v=215"></script>
 
 <script>
 // ============================================================
@@ -417,7 +417,7 @@
     const chosenOpp = g.playersList.find(p => p !== chosenMe) || null;
     g.myName = chosenMe; g.oppName = chosenOpp;
     g.turns.forEach(t => { t.side = t.player === chosenMe ? 'me' : (t.player === chosenOpp ? 'opp' : null); });
-    if (g.result) { g.result.iWon = g.result.winner === chosenMe; g.result.loser = g.result.winner === chosenMe ? chosenOpp : chosenMe; }
+    if (g.result && !g.result.draw) { g.result.iWon = g.result.winner === chosenMe; g.result.loser = g.result.winner === chosenMe ? chosenOpp : chosenMe; }
     g.players.me.name = chosenMe; g.players.opp.name = chosenOpp;
     return g;
   }

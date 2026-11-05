@@ -28,6 +28,11 @@
     if (rec.endStats && rec.endStats.me && rec.endStats.me.won != null) return !!rec.endStats.me.won;
     return null;
   }
+  // Nulle (« Offer/Claim Draw ») : outcome() reste null → exclue du winrate
+  // comme une partie non décidée, mais affichée « Nul » (pas « En cours »).
+  function isDraw(rec) {
+    return !!((rec.result && rec.result.draw) || (rec.endStats && rec.endStats.me && rec.endStats.me.draw));
+  }
   function isVsAI(rec) { return rec.vsAI === true; }
   // Un même héros arrive sous plusieurs orthographes : nom officiel (« Ser
   // Boltyn, Breaker of Dawn ») ou libellé reconstruit depuis l'id par le
@@ -725,8 +730,8 @@
   }
 
   // ---------- Historique ----------
-  function verdictCls(o) { return o == null ? 'pending' : (o ? 'win' : 'loss'); }
-  function verdictLbl(o) { return o == null ? 'En cours' : (o ? 'Victoire' : 'Défaite'); }
+  function verdictCls(o, draw) { return draw ? 'draw' : o == null ? 'pending' : (o ? 'win' : 'loss'); }
+  function verdictLbl(o, draw) { return draw ? 'Nul' : o == null ? 'En cours' : (o ? 'Victoire' : 'Défaite'); }
   const favBtnHTML = e => '<button class="gfav' + (e.favorite ? ' on' : '') + '" data-fav="' + esc2(e.gameId) + '" title="' + (e.favorite ? 'Retirer des favoris' : 'Mettre en favori') + '" aria-pressed="' + (!!e.favorite) + '" aria-label="Favori">' + (e.favorite ? '★' : '☆') + '</button>';
   const tagBtnHTML = e => '<button class="gtagbtn' + (entryTags(e).length ? ' has' : '') + '" data-tag="' + esc2(e.gameId) + '" title="Modifier les tags" aria-label="Modifier les tags">🏷</button>';
   // Bloc d'actions par partie (favori / tags / suppression) — vide en lecture seule.
@@ -742,12 +747,12 @@
     return '<div class="gtags">' + tags.map(t => '<span class="gtag">' + esc2(t) + '</span>').join('') + '</div>';
   }
   function gcardHTML(e) {
-    const rec = e.record, me = myHeroOf(rec) || '?', op = oppHeroOf(rec) || '?', o = outcome(rec), cls = verdictCls(o);
+    const rec = e.record, me = myHeroOf(rec) || '?', op = oppHeroOf(rec) || '?', o = outcome(rec), dr = isDraw(rec), cls = verdictCls(o, dr);
     const sub = [rec.format, fmtDate(dateOf(rec)), turnsOf(rec) + ' t', firstPlayerOf(rec) === false ? '2e' : (firstPlayerOf(rec) ? 'init.' : null)].filter(Boolean).concat(isVsAI(rec) ? ['🤖'] : []).join(' · ');
     return '<div class="gcard ' + cls + (e.favorite ? ' isfav' : '') + selCls(e) + '" data-id="' + esc2(e.gameId) + '"><div class="duo">' + avatarHTML(me, 'mini') + avatarHTML(op, 'mini opp') + '</div>' +
       '<div class="body"><div class="mu"><span class="me">' + esc2(me) + '</span><span class="vs">vs</span><span>' + esc2(op) + '</span></div>' +
       '<div class="gsub">' + esc2(sub) + '</div>' + tagsRowHTML(e) + '</div>' +
-      '<div class="verdict ' + cls + '">' + verdictLbl(o) + '</div>' +
+      '<div class="verdict ' + cls + '">' + verdictLbl(o, dr) + '</div>' +
       gactsHTML(e) + '</div>';
   }
   function histList() {
@@ -765,8 +770,8 @@
     const list = D.getElementById('hxList'), gs = histList();
     const favBtn = D.getElementById('hxFav');
     if (favBtn) { favBtn.setAttribute('aria-pressed', state.fav); favBtn.textContent = (state.fav ? '★' : '☆') + ' Favoris'; }
-    const w = gs.filter(e => outcome(e.record) === true).length, l = gs.filter(e => outcome(e.record) === false).length, ong = gs.filter(e => outcome(e.record) == null).length;
-    D.getElementById('hxMeta').textContent = gs.length + ' partie' + (gs.length > 1 ? 's' : '') + (gs.length ? '  ·  ' + w + 'V / ' + l + 'D' + (ong ? ' · ' + ong + ' en cours' : '') : '');
+    const w = gs.filter(e => outcome(e.record) === true).length, l = gs.filter(e => outcome(e.record) === false).length, nul = gs.filter(e => isDraw(e.record)).length, ong = gs.filter(e => outcome(e.record) == null && !isDraw(e.record)).length;
+    D.getElementById('hxMeta').textContent = gs.length + ' partie' + (gs.length > 1 ? 's' : '') + (gs.length ? '  ·  ' + w + 'V / ' + l + 'D' + (nul ? ' / ' + nul + 'N' : '') + (ong ? ' · ' + ong + ' en cours' : '') : '');
     const hc = D.getElementById('hxHistCount'); if (hc) hc.textContent = '(' + _A.kept.length + ')';
     renderSelBar(gs);
     if (!gs.length) { list.innerHTML = '<div class="empty">Aucune partie ne correspond.</div>'; return; }

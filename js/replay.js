@@ -169,7 +169,9 @@
     // Verdict (filigrane diagonal)
     let verdict = '<span class="verdict unknown">En cours</span>';
     if (GAME.result) {
-      verdict = GAME.result.iWon
+      verdict = GAME.result.draw
+        ? '<span class="verdict draw">Nul</span>'
+        : GAME.result.iWon
         ? '<span class="verdict win">Victoire' + (GAME.result.byConcession ? '·abandon' : '') + '</span>'
         : '<span class="verdict loss">Défaite' + (GAME.result.byConcession ? '·abandon' : '') + '</span>';
     }

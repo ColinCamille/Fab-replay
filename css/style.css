@@ -531,6 +531,7 @@ footer a{color:var(--text-dim)}
 }
 .verdict.win{background:rgba(79,184,122,.22); color:var(--green); box-shadow:0 0 0 1px rgba(79,184,122,.35)}
 .verdict.loss{background:rgba(224,85,90,.20); color:var(--red); box-shadow:0 0 0 1px rgba(224,85,90,.3)}
+.verdict.draw{background:rgba(139,143,163,.18); color:var(--text-dim); box-shadow:0 0 0 1px rgba(139,143,163,.3)}
 .verdict.unknown{background:rgba(139,143,163,.18); color:var(--text-dim)}
 
 .match-heroes{display:flex;align-items:center;gap:12px;margin-bottom:12px}
@@ -1007,7 +1008,7 @@ footer a{color:var(--text-dim)}
 #dashboardBody .dayhead::after{content:'';flex:1;height:1px;background:var(--line)}
 #dashboardBody .gcard{position:relative;display:flex;gap:11px;align-items:center;padding:11px 12px 11px 14px;background:var(--panel);border:1px solid var(--line);border-radius:12px;cursor:pointer;transition:.14s;overflow:hidden;margin-bottom:8px}
 #dashboardBody .gcard::before{content:'';position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--text-faint)}
-#dashboardBody .gcard.win::before{background:var(--green)} #dashboardBody .gcard.loss::before{background:var(--red)} #dashboardBody .gcard.pending::before{background:var(--text-faint)}
+#dashboardBody .gcard.win::before{background:var(--green)} #dashboardBody .gcard.loss::before{background:var(--red)} #dashboardBody .gcard.pending::before{background:var(--text-faint)} #dashboardBody .gcard.draw::before{background:var(--text-dim)}
 #dashboardBody .gcard:hover{border-color:var(--accent-dim);transform:translateY(-1px)}
 #dashboardBody .gcard .duo{display:flex;align-items:center;flex-shrink:0}
 #dashboardBody .mini{width:2.5rem;height:3.35rem;border-radius:8px;overflow:hidden;position:relative;border:1px solid var(--line-2);display:flex;align-items:center;justify-content:center}
@@ -1019,7 +1020,7 @@ footer a{color:var(--text-dim)}
 #dashboardBody .gcard .mu .vs{color:var(--text-faint);font-size:.78rem;margin:0 3px}
 #dashboardBody .gcard .gsub{font-size:.65rem;color:var(--text-faint);margin-top:3px;font-family:'JetBrains Mono',monospace}
 #dashboardBody .gcard .verdict{position:static;transform:none;flex-shrink:0;font-family:'Cinzel',serif;font-size:.7rem;font-weight:700;text-align:right;padding:0;background:none;box-shadow:none;letter-spacing:0}
-#dashboardBody .gcard .verdict.win{color:var(--green)} #dashboardBody .gcard .verdict.loss{color:var(--red)} #dashboardBody .gcard .verdict.pending{color:var(--text-faint)}
+#dashboardBody .gcard .verdict.win{color:var(--green)} #dashboardBody .gcard .verdict.loss{color:var(--red)} #dashboardBody .gcard .verdict.pending{color:var(--text-faint)} #dashboardBody .gcard .verdict.draw{color:var(--text-dim)}
 #dashboardBody .gdel{background:transparent;border:0;color:var(--text-faint);font-size:.85rem;cursor:pointer;padding:4px 7px;border-radius:6px;flex-shrink:0;line-height:1}
 #dashboardBody .gdel:hover{color:var(--red);background:rgba(224,85,90,.12)}
 

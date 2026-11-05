@@ -2934,6 +2934,40 @@ console.log('Grabber — garde-fou lobby —');
   eq(quality(played, stats).length, 0, 'partie jouée + stats → envoi autorisé');
 })();
 
+// ---------- Nulle (Talishar 02/11/2026 : « Offer Draw » / « Claim Draw ») ----------
+console.log('Nulle —');
+(function () {
+  // PlayerWon(0) → winner = 0 pour les DEUX joueurs (SerializeGameResult) et
+  // ligne serveur « The game is a draw! … ». Avant : 0 ≠ n° de joueur → « défaite ».
+  const drawLog = "=== Talishar game 3040000 — test ===\n\n" +
+    "Ehecalt's turn 1 has begun.\nEhecalt played Fry\nnissy's turn 1 has begun.\nnissy played Y\n" +
+    "🤝 Ehecalt offered a draw.\n🤝 nissy accepted the draw.\nThe game is a draw! no match stats reported\n" +
+    "\n=== META ===\nme: Ehecalt\n" +
+    "\n=== END GAME STATS (Talishar, JSON) ===\n" +
+    '{"myPlayerID":1,"byPlayer":{"1":{"winner":0,"result":0,"turns":2},"2":{"winner":0,"result":0,"turns":2}}}\n';
+  const dRec = Parser.parse(drawLog);
+  assert(dRec.result && dRec.result.draw === true, 'nulle : result.draw via stats officielles (winner = 0)');
+  eq(dRec.result && dRec.result.iWon, null, 'nulle : ni victoire ni défaite (iWon null)');
+  eq(dRec.endStats.me.won, null, 'nulle : endStats.me.won null (plus « défaite »)');
+  eq(dRec.endStats.me.draw, true, 'nulle : endStats.me.draw');
+  // Sans stats officielles : la ligne serveur suffit.
+  const dNoEs = Parser.parse(drawLog.split('\n=== END GAME STATS')[0]);
+  assert(dNoEs.result && dNoEs.result.draw === true && dNoEs.result.iWon === null, 'nulle sans stats : ligne « The game is a draw! »');
+  // Non-régression : une vraie victoire (winner = n° de joueur) reste une victoire.
+  const win = Parser.parse(drawLog.replace(/"winner":0,"result":0/g, '"winner":1,"result":1').replace(/^.*draw.*\n/gm, ''));
+  assert(win.result && win.result.iWon === true && !win.result.draw, 'non-régression : winner = 1 → victoire, pas nulle');
+  // Dashboard : exclue du winrate, comptée ni en V ni en D.
+  const dEntries = [
+    { gameId: 'w', record: mkRec({ iWon: true, oppHero: 'Dorinthea', first: true, date: '2026-11-01T10:00:00Z' }) },
+    { gameId: 'l', record: mkRec({ iWon: false, oppHero: 'Dorinthea', first: false, date: '2026-11-02T10:00:00Z' }) },
+    { gameId: 'd', record: dRec }
+  ];
+  eq(Dashboard.outcome(dRec), null, 'nulle : outcome() null (ni V ni D)');
+  const dAgg = Dashboard.aggregate(dEntries, {});
+  eq(dAgg.global.winrate, 50, 'nulle : exclue du winrate (1V 1D 1N → 50 %)');
+  eq(dAgg.global.decided, 2, 'nulle : non comptée parmi les parties décidées');
+})();
+
 // ---------- Bilan ----------
 console.log('\n' + passed + ' assertions OK, ' + failed + ' échec(s).');
 process.exit(failed ? 1 : 0);
