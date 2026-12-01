@@ -1419,6 +1419,8 @@ footer a{color:var(--text-dim)}
 /* ---------- Ma main ---------- */
 .br-handrow{display:flex;align-items:center;justify-content:center;gap:8px;min-height:calc(var(--t) + 6px)}
 .br-handrow .br-zl{display:none}
+/* Main adverse réelle (replay officiel) : au-dessus de SON champ (mobile : même rang). */
+.br-handrow.br-opprow{order:2}
 .br-hand{display:flex;gap:6px;align-items:center;min-width:0;overflow-x:auto;scrollbar-width:none;padding:2px}
 .br-hand .br-pcard{--pc:var(--t)}
 .br-handempty{font:.6rem 'JetBrains Mono',monospace;color:var(--text-dim)}

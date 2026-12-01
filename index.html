@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chain Replay — Analyseur de parties FaB (Talishar)</title>
-<link rel="stylesheet" href="css/style.css?v=218">
+<link rel="stylesheet" href="css/style.css?v=219">
 </head>
 <body>
 
@@ -138,18 +138,19 @@
 <!-- Modules partagés (ordre important : le parseur d'abord).
      ?v=N = cache-bust : à bumper quand on modifie le CSS ou un module JS,
      pour forcer navigateurs (surtout mobiles) à recharger au lieu du cache. -->
-<script src="talishar-parser.js?v=218"></script>
-<script src="js/images.js?v=218"></script>
-<script src="js/db.js?v=218"></script>
-<script src="js/sync.js?v=218"></script>
-<script src="js/replay.js?v=218"></script>
-<script src="js/boardreplay.js?v=218"></script>
-<script src="js/dashboard.js?v=218"></script>
+<script src="talishar-parser.js?v=219"></script>
+<script src="js/images.js?v=219"></script>
+<script src="js/db.js?v=219"></script>
+<script src="js/sync.js?v=219"></script>
+<script src="js/replay.js?v=219"></script>
+<script src="js/boardreplay.js?v=219"></script>
+<script src="js/replaybundle.js?v=219"></script>
+<script src="js/dashboard.js?v=219"></script>
 <!-- Backend Supabase (option C) : login lien magique + parties privées.
      Additif : sans connexion, l'app fonctionne comme avant. -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="js/cloud-config.js?v=218"></script>
-<script src="js/cloud.js?v=218"></script>
+<script src="js/cloud-config.js?v=219"></script>
+<script src="js/cloud.js?v=219"></script>
 
 <script>
 // ============================================================
@@ -268,9 +269,31 @@
     const dl = $('#dlRaw'); if (dl) dl.style.display = _openHasRaw ? '' : 'none';
     window.Replay.show(entry.record);
     setReplayTab('table');   // vue Table par défaut (rejeu sur plateau)
+    attachReplay(entry);
     showView('replay');
     if (history.replaceState) history.replaceState(null, '', '#game=' + encodeURIComponent(entry.gameId));
     else location.hash = 'game=' + encodeURIComponent(entry.gameId);
+  }
+  // Replay officiel Talishar (grabber de replays) : si la partie ouverte est À MOI
+  // et qu'un replay y est rattaché, on le charge en arrière-plan et on l'attache au
+  // record (record.replay, non persisté) → la Table montre main et arsenal adverses
+  // réels. Jamais pour une partie d'ami. Échec silencieux (la vue reste comme avant).
+  async function attachReplay(entry) {
+    const rec = entry && entry.record;
+    if (!rec || rec.replay || _friendCtx || !window.ReplayBundle || !window.Cloud || !window.Cloud.getUser || !window.Cloud.getUser()) return;
+    try {
+      const bundle = await window.Cloud.loadReplayBundle(entry.gameId);
+      if (!bundle) return;
+      const att = window.ReplayBundle.forRecord(bundle);
+      if (!att || !Object.keys(att.byTurn).length) return;
+      rec.replay = att;
+      // Toujours la même partie à l'écran ? On reconstruit la Table si elle est montée.
+      if (window.Replay.getGame && window.Replay.getGame() === rec && _boardGame === rec) {
+        _boardGame = null;
+        const t = $('#tab-table');
+        if (t && t.classList.contains('active') && window.BoardReplay) { window.BoardReplay.mount($('#boardReplay'), rec); _boardGame = rec; }
+      }
+    } catch (e) { console.warn('Replay Talishar indisponible :', e); }
   }
   // Télécharge le log brut de la partie ouverte (.txt) — pour signaler un souci.
   (function () {

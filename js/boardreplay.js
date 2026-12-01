@@ -104,6 +104,16 @@
         const tile = art.closest('.br-gcard,.br-zcard,.br-pcard,.br-tok');
         if (tile) tile.classList.add('br-imgok');
       };
+      // Image EXACTE par identifiant (cartes d'un replay officiel) : prioritaire ;
+      // si elle ne charge pas, résolution habituelle par nom.
+      const direct = art.getAttribute('data-img');
+      if (direct && typeof Image !== 'undefined') {
+        const im0 = new Image();
+        im0.onload = () => apply(direct);
+        im0.onerror = () => { resolveImg(name, art.hasAttribute('data-hero'), pv).then(u => { if (u) apply(u); }); };
+        im0.src = direct;
+        return;
+      }
       resolveImg(name, art.hasAttribute('data-hero'), pv).then(u => {
         if (u) { apply(u); return; }
         const id = pickCardId(CUR_IDS, name, pv);
@@ -201,6 +211,9 @@
     const padPitches = (cards, pitches) => { const p = (pitches || []).slice(0, cards.length); while (p.length < cards.length) p.push(null); return p; };
     const st = {
       meHandCards: [], meHandPitches: [], meHandCount: 0, meFaceUp: false, oppHandCount: 4,
+      // Main / arsenal ADVERSES réels (replay officiel Talishar, GAME.replay) :
+      // [{ nm, cp, img }] ; null = inconnus (compteur seul, comme avant).
+      oppHandCards: null, oppArsenalCards: null,
       mePitch: [], oppPitch: [], meArsenal: [], oppArsenalCount: 0,
       meGrave: [], oppGrave: [], meBanish: [], oppBanish: [], meTokens: [], oppTokens: [],
       meSoul: [], oppSoul: [], meSoulCount: 0, oppSoulCount: 0,
@@ -215,6 +228,7 @@
     let curIdx = 0;
     const snap = () => ({
       meHandCards: st.meHandCards.slice(), meHandPitches: st.meHandPitches.slice(), meHandCount: st.meHandCount, meFaceUp: st.meFaceUp, oppHandCount: st.oppHandCount,
+      oppHandCards: st.oppHandCards ? st.oppHandCards.slice() : null, oppArsenalCards: st.oppArsenalCards ? st.oppArsenalCards.slice() : null,
       mePitch: st.mePitch.slice(), oppPitch: st.oppPitch.slice(), meArsenal: st.meArsenal.slice(), oppArsenalCount: st.oppArsenalCount,
       meGrave: st.meGrave.slice(), oppGrave: st.oppGrave.slice(), meBanish: st.meBanish.slice(), oppBanish: st.oppBanish.slice(),
       meTokens: st.meTokens.slice(), oppTokens: st.oppTokens.slice(),
@@ -230,8 +244,19 @@
     const rm = (a, n) => { const k = a.findIndex(x => norm(x) === norm(n)); if (k >= 0) { a.splice(k, 1); return true; } return false; };
     // Retrait main : splice le nom ET son impression au MÊME index (alignement).
     const rmHand = n => { const k = st.meHandCards.findIndex(x => norm(x) === norm(n)); if (k >= 0) { st.meHandCards.splice(k, 1); st.meHandPitches.splice(k, 1); return true; } return false; };
-    const removeCard = (side, card) => {
+    // Clé souple (sans ponctuation) : un nom DEVINÉ depuis l'identifiant du replay
+    // (« Hunters Klaive ») retrouve le nom du journal (« Hunter's Klaive »).
+    const loose = s => norm(s).replace(/[^a-z0-9]/g, '');
+    const rmLoose = (a, n) => { const k = a.findIndex(x => loose(x.nm) === loose(n)); if (k >= 0) { a.splice(k, 1); return true; } return false; };
+    const removeCard = (side, card, fromArsenal) => {
       if (side === 'me') { if (st.meFaceUp) { if (!rmHand(card)) rm(st.meArsenal, card); } else st.meHandCount = Math.max(0, st.meHandCount - 1); }
+      else if (st.oppHandCards) {
+        // Main adverse CONNUE (replay) : on retire la carte nommée de l'arsenal ou
+        // de la main. Introuvable (carte piochée en cours de tour…) → rien retiré.
+        if (!(fromArsenal && st.oppArsenalCards && rmLoose(st.oppArsenalCards, card))) rmLoose(st.oppHandCards, card);
+        st.oppHandCount = st.oppHandCards.length;
+        if (st.oppArsenalCards) st.oppArsenalCount = st.oppArsenalCards.length;
+      }
       else st.oppHandCount = Math.max(0, st.oppHandCount - 1);
     };
     // Pitch : on garde le NOM ET l'impression (cp = 1 rouge / 2 jaune / 3 bleu,
@@ -376,6 +401,16 @@
         actor = first ? first.player : null;
       }
       const atkSide = actor === MY ? 'me' : 'opp';
+      // Replay officiel : état EXACT des deux camps au début de ce tour. Clé =
+      // camp actif + numéro de MANCHE (marqueur [[TURN_START:N:P]] : les deux
+      // joueurs ont un tour N). Sans acteur connu → rien (jamais une fausse main).
+      const RT = (GAME.replay && GAME.replay.byTurn && actor) ? GAME.replay.byTurn[atkSide + '#' + t.turnNumber] : null;
+      const rtOk = !!(RT && RT.mainSide === atkSide && RT.opp);
+      const rCard = c => ({ nm: c.name, cp: c.pitch || null, img: c.img || null });
+      if (rtOk) {
+        st.oppHandCards = (RT.opp.hand || []).map(rCard); st.oppHandCount = st.oppHandCards.length;
+        st.oppArsenalCards = (RT.opp.arsenal || []).map(rCard); st.oppArsenalCount = st.oppArsenalCards.length;
+      } else { st.oppHandCards = null; st.oppArsenalCards = null; }
       const label = String(t.label || '').replace(MY, HERO.me).replace(OPP, HERO.opp);
 
       // Transformation de héros (Arakni) : si la forme relevée en début de ce tour
@@ -419,7 +454,7 @@
       // dont seule la FIN a été captée (truncatedTail) garde ses événements et suit
       // le flux normal ci-dessous.
       if (t.reconstructed && !(t.events && t.events.length)) {
-        if (actor === MY) { st.meFaceUp = true; st.meHandCards = (t.hand || []).slice(); st.meHandPitches = padPitches(st.meHandCards, t.handPitches); st.oppHandCount = 4; }
+        if (actor === MY) { st.meFaceUp = true; st.meHandCards = (t.hand || []).slice(); st.meHandPitches = padPitches(st.meHandCards, t.handPitches); if (!rtOk) st.oppHandCount = 4; }
         else if (t.hand && t.hand.length) { st.meFaceUp = true; st.meHandCards = t.hand.slice(); st.meHandPitches = padPitches(st.meHandCards, t.handPitches); }
         else { st.meFaceUp = false; st.meHandCount = 4; }
         const es = t.endStatsTurn;
@@ -454,7 +489,7 @@
         }
         st.meFaceUp = !!hand0.length;
         if (st.meFaceUp) { st.meHandCards = hand0; st.meHandPitches = padPitches(hand0, t.handPitches); }
-        if (actor === MY) st.oppHandCount = 4;
+        if (actor === MY && !rtOk) st.oppHandCount = 4;
         push(t.label || 'Ouverture', atkSide, { type: 'banner', side: 'me', big: 'Début de la partie', sub: HERO.me + ' vs ' + HERO.opp });
         if (!actor || !(t.events || []).some(e => e.type === 'played' || e.type === 'activated')) return;   // ouverture sans action → juste la bannière
       } else {
@@ -467,7 +502,7 @@
           st.meFaceUp = true;
           if (t.hand) { st.meHandCards = t.hand.slice(); st.meHandPitches = padPitches(st.meHandCards, t.handPitches); }
           else { const r = reconstructMyHand(t); st.meHandCards = r.cards; st.meHandPitches = padPitches(r.cards, r.pitches); }
-          st.oppHandCount = 4;
+          if (!rtOk) st.oppHandCount = 4;
         }
         else {
           // Tour adverse : MA main m'est connue (instantané capté au début de
@@ -739,9 +774,9 @@
         if (e._idx != null) curIdx = e._idx;
         if (e.type === 'played') {
           lastAction = e.card;
-          const side = sideOf(e.player); removeCard(side, e.card);
+          const side = sideOf(e.player); removeCard(side, e.card, e.fromArsenal);
           // Carte jouée depuis l'arsenal adverse → l'arsenal adverse se vide.
-          if (e.fromArsenal && side === 'opp') st.oppArsenalCount = Math.max(0, st.oppArsenalCount - 1);
+          if (e.fromArsenal && side === 'opp' && !st.oppArsenalCards) st.oppArsenalCount = Math.max(0, st.oppArsenalCount - 1);
           const pitches = [];
           for (let j = i + 1; j < evs.length; j++) { const f = evs[j]; if (f.type === 'played') break; if (f.type === 'pitched' && f.player === e.player) { pitches.push(f.card); consumed[j] = 1; addPitch(side, f.card, f.pitch); removeCard(side, f.card); } }
           const pTxt = pitches.length ? ' (pitch ' + pitches.join(', ') + ')' : '';
@@ -1255,6 +1290,7 @@
     container.innerHTML =
       '<div class="br-wrap">' +
         '<div class="br-mat">' +
+          (GAME.replay ? '<div class="br-handrow br-opprow"><span class="br-zl" title="Main adverse réelle au début de chaque tour (replay officiel Talishar)">Sa main · replay</span><div class="br-hand br-opp" id="br-oppHand"></div></div>' : '') +
           '<div class="br-field br-opp" id="br-fOpp">' + buildZone('opp', P.opp, data.usesSoul.opp) + '</div>' +
           '<div class="br-mid"><div class="br-lane" id="br-stage"></div></div>' +
           '<div class="br-field br-me br-active" id="br-fMe">' + buildZone('me', P.me, data.usesSoul.me) + '</div>' +
@@ -1393,9 +1429,10 @@
       const top = cards[cards.length - 1];
       const topNm = (top && typeof top === 'object') ? top.nm : top;
       const topCp = (top && typeof top === 'object' && (top.cp === 1 || top.cp === 2 || top.cp === 3)) ? top.cp : null;
+      const topImg = (top && typeof top === 'object' && top.img) ? ' data-img="' + esc(top.img) + '"' : '';
       let inner = '<span class="br-slot-tag">' + label + ' ' + n + '</span>';
       inner += mode === 'back' ? '<div class="br-zcard br-back"></div>'
-        : '<div class="br-zcard br-' + side + (mode === 'grave' ? ' br-grave' : '') + '"><div class="br-art" data-card="' + esc(topNm) + '"' + (topCp ? ' data-pitch="' + topCp + '"' : '') + '></div><div class="br-nm">' + esc(topNm) + '</div></div>';
+        : '<div class="br-zcard br-' + side + (mode === 'grave' ? ' br-grave' : '') + '"><div class="br-art" data-card="' + esc(topNm) + '"' + (topCp ? ' data-pitch="' + topCp + '"' : '') + topImg + '></div><div class="br-nm">' + esc(topNm) + '</div></div>';
       el.innerHTML = inner;
       // Zone à cartes NOMMÉES (cimetière/banni/pitch/mon arsenal) → cliquable pour
       // voir TOUT le contenu (l'arsenal adverse est face cachée « back » → non).
@@ -1420,6 +1457,16 @@
       if (!count) el.innerHTML = '<span class="br-handempty">' + emptyTxt + '</span>';
     }
     function renderHands(s) {
+      const oh = $('#br-oppHand');
+      if (oh) {
+        // Main adverse RÉELLE (replay officiel) : face visible. Inconnue pour ce
+        // tour (pas d'état) → dos de carte + compteur, comme sans replay.
+        if (s.oppHandCards) {
+          oh.innerHTML = '';
+          if (!s.oppHandCards.length) oh.innerHTML = '<span class="br-handempty">main vide</span>';
+          s.oppHandCards.forEach(c => { const cp = (c.cp === 1 || c.cp === 2 || c.cp === 3) ? c.cp : null; const d = document.createElement('div'); d.className = 'br-pcard br-opp br-inhand'; d.innerHTML = '<div class="br-art" data-card="' + esc(c.nm) + '"' + (cp ? ' data-pitch="' + cp + '"' : '') + (c.img ? ' data-img="' + esc(c.img) + '"' : '') + '></div><div class="br-nm">' + esc(c.nm) + '</div>'; oh.appendChild(d); });
+        } else backs(oh, s.oppHandCount, 'main vide');
+      }
       const mh = $('#br-myHand');
       if (s.meFaceUp) {
         mh.innerHTML = '';
@@ -1547,7 +1594,8 @@
       fillSlot('#br-mPitch', 'Pitch', stt.mePitch, 'me', 'up', 'pitch');
       fillSlot('#br-oPitch', 'Pitch', stt.oppPitch, 'opp', 'up', 'pitch');
       fillSlot('#br-mArsenal', 'Arsenal', stt.meArsenal, 'me', 'up', 'arsenal');
-      fillSlot('#br-oArsenal', 'Arsenal', stt.oppArsenalCount > 0 ? ['?'] : [], 'opp', 'back');
+      if (stt.oppArsenalCards) fillSlot('#br-oArsenal', 'Arsenal', stt.oppArsenalCards, 'opp', 'up', 'arsenal');
+      else fillSlot('#br-oArsenal', 'Arsenal', stt.oppArsenalCount > 0 ? ['?'] : [], 'opp', 'back');
       fillSlot('#br-mGrave', 'Cimetière', stt.meGrave, 'me', 'grave', 'grave');
       fillSlot('#br-oGrave', 'Cimetière', stt.oppGrave, 'opp', 'grave', 'grave');
       fillSlot('#br-mBanish', 'Banni', stt.meBanish, 'me', 'grave', 'banish');
@@ -1660,7 +1708,8 @@
     // zone+side → tableau d'état de l'étape courante (meGrave, oppBanish, mePitch…).
     const zoneCards = (zone, side) => {
       const stt = steps[i].state;
-      const arr = stt[side + zone.charAt(0).toUpperCase() + zone.slice(1)] || [];
+      const arr = (side === 'opp' && zone === 'arsenal') ? (stt.oppArsenalCards || [])
+        : (stt[side + zone.charAt(0).toUpperCase() + zone.slice(1)] || []);
       return arr.map(c => (c && typeof c === 'object') ? { nm: c.nm, cp: c.cp } : { nm: c });
     };
     function openZoom(zone, side) {

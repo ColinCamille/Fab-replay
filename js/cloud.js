@@ -22,6 +22,8 @@
  *   fetchGamesRaw(uid,ids) → `raw` des ids donnés, par lots (≤ RAW_BATCH/requête)
  *   updateRaw(id, raw)     → remplace le log brut d'une partie (compaction)
  *   createPairing(label)   → { token } (appairage 1-clic du grabber, phase 2)
+ *   replayForGame(id)      → fiche `replays` d'une de MES parties (ou null)
+ *   loadReplayBundle(id)   → paquet JSON du replay officiel (cache IndexedDB), ou null
  * ============================================================ */
 (function (root) {
   'use strict';
@@ -311,6 +313,62 @@
     return idx.map(r => byId.get(String(r.game_id))).filter(Boolean);
   }
 
+  // ---------- Replays officiels Talishar (grabber de replays) ----------
+  // Table `replays` (fiche par partie, RLS : les miens seulement) + bucket privé
+  // `replays` (<user_id>/<game_guid>.json.gz). JAMAIS pour les parties d'amis.
+  // Cache local : base IndexedDB à part (`fab-replays`), octets gzip par game_guid
+  // (un replay ne change plus une fois envoyé) → pas de re-téléchargement.
+  const RDB = 'fab-replays', RSTORE = 'bundles';
+  function replayDb() {
+    return new Promise((res, rej) => {
+      if (!root.indexedDB) { rej(new Error('IndexedDB indisponible')); return; }
+      const rq = root.indexedDB.open(RDB, 1);
+      rq.onupgradeneeded = () => { if (!rq.result.objectStoreNames.contains(RSTORE)) rq.result.createObjectStore(RSTORE); };
+      rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error);
+    });
+  }
+  async function replayCache(guid, bytes) {
+    try {
+      const db = await replayDb();
+      return await new Promise((res) => {
+        const tx = db.transaction(RSTORE, bytes ? 'readwrite' : 'readonly');
+        const st = tx.objectStore(RSTORE);
+        const rq = bytes ? st.put(bytes, guid) : st.get(guid);
+        rq.onsuccess = () => res(bytes ? true : (rq.result || null));
+        rq.onerror = () => res(null);
+      });
+    } catch (e) { return null; }
+  }
+
+  // Fiche du replay rattaché à une de MES parties (null si aucun).
+  async function replayForGame(gameId) {
+    if (!client || !currentUser || gameId == null) return null;
+    const { data, error } = await client.from('replays')
+      .select('game_guid, game_id, player_id, p1_hero, p2_hero, format, ended_at, state_count, storage_path')
+      .eq('user_id', currentUser.id).eq('game_id', String(gameId))
+      .order('ended_at', { ascending: false }).limit(1);
+    if (error) throw error;
+    return (data && data[0]) || null;
+  }
+
+  // Paquet JSON du replay d'une partie (cache local puis bucket), ou null.
+  async function loadReplayBundle(gameId) {
+    const row = await replayForGame(gameId);
+    if (!row || !row.storage_path) return null;
+    let bytes = await replayCache(row.game_guid);
+    if (!bytes) {
+      const { data, error } = await client.storage.from('replays').download(row.storage_path);
+      if (error) throw error;
+      bytes = new Uint8Array(await data.arrayBuffer());
+      await replayCache(row.game_guid, bytes);
+    }
+    const plain = new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')));
+    const bundle = JSON.parse(await plain.text());
+    // La fiche fait foi pour ma place (calculée à l'envoi) si le paquet ne la porte pas.
+    if (bundle && !bundle.playerID && row.player_id) bundle.playerID = row.player_id;
+    return bundle;
+  }
+
   function randomToken() {
     const a = new Uint8Array(24);
     (root.crypto || {}).getRandomValues ? root.crypto.getRandomValues(a) : a.forEach((_, i) => a[i] = (i * 40503) & 255);
@@ -318,7 +376,7 @@
   }
 
   root.Cloud = {
-    available, init, onChange, getUser, signIn, signOut, fetchGames, fetchGamesIndex, fetchGamesRaw, updateMeta, updateRaw, createPairing, uploadGames, deleteGame, deleteGames, deleteAccount,
+    available, init, onChange, getUser, signIn, signOut, fetchGames, replayForGame, loadReplayBundle, fetchGamesIndex, fetchGamesRaw, updateMeta, updateRaw, createPairing, uploadGames, deleteGame, deleteGames, deleteAccount,
     // Amis
     myProfile, setDisplayName, sendFriendRequest, respondRequest, removeFriend, listFriends, pendingRequests, fetchFriendGames
   };

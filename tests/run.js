@@ -3079,6 +3079,99 @@ async function replayGrabberTests() {
   assert(err && /zip illisible/.test(err.message), 'zip invalide : erreur explicite');
 }
 
+// ---------- Replays officiels : décodage des gamestates (js/replaybundle.js) ----------
+console.log('Replay bundle —');
+const RB = require('../js/replaybundle.js');
+// Gamestate SYNTHÉTIQUE au format Talishar (grille de ParseGamestate.php).
+function fakeState(o) {
+  const L = new Array(90).fill('');
+  L[0] = o.life || '20 20';
+  L[1] = (o.p1Hand || []).join(' '); L[2] = (o.p1Deck || []).join(' ');
+  L[3] = (o.p1Char || []).map(c => [c.id, c.status, 0, 0, 0, 1, 0, 0, 0, 2, '-', 'u1', 'UP', 0, 0, c.slot || '-'].join(' ')).join(' ');
+  L[5] = (o.p1Ars || []).map(a => [a.id, a.up ? 'UP' : 'DOWN', 1, 0, 0, 'u9', 0].join(' ')).join(' ');
+  L[8] = (o.p1Grave || []).map(id => [id, 'u2', '-'].join(' ')).join(' ');
+  L[19] = (o.p2Hand || []).join(' ');
+  L[23] = (o.p2Ars || []).map(a => [a.id, a.up ? 'UP' : 'DOWN', 1, 0, 0, 'u8', 0].join(' ')).join(' ');
+  L[38] = '0'; L[39] = '1'; L[40] = String(o.main || 1); L[41] = String(o.turn || 1);
+  L[54] = String(o.main || 1); L[56] = '0'; L[61] = '1';
+  return L.join('\r\n');
+}
+const rbLog = 'Player 2 played <span onmouseover="ShowDetail(event,\'./x/hunters_klaive.webp\')">Hunter\'s Klaive</span>'
+  + '<br><span onmouseover="ShowDetail(event,\'./x/snatch_red.webp\')">Snatch</span>';
+const rbNames = RB.cardNameMap(rbLog);
+eq(rbNames.snatch_red, 'Snatch', 'replay : nom de carte lu dans le journal HTML');
+eq(rbNames.hunters_klaive, 'Hunter\'s Klaive', 'replay : apostrophe du nom conservée');
+const rbSt = RB.parseState(fakeState({
+  life: '18 15', p1Hand: ['snatch_red', 'sink_below_blue'], p1Deck: ['a_red', 'b_red', 'c_blue'],
+  p1Char: [{ id: 'hunters_klaive', status: 2, slot: 'Weapon' }, { id: 'nullrune_hood', status: 0, slot: 'Head' }],
+  p1Ars: [{ id: 'art_of_war_yellow', up: false }], p1Grave: ['x_blue'], p2Hand: ['y_red'], turn: 7, main: 2
+}), rbNames);
+eq(rbSt.life[1], 18, 'replay : PV J1'); eq(rbSt.life[2], 15, 'replay : PV J2');
+eq(rbSt.players[1].hand.map(c => c.name).join(','), 'Snatch,Sink Below', 'replay : main J1 (nom du journal, sinon deviné)');
+eq(rbSt.players[1].hand[1].guessed, true, 'replay : nom deviné marqué comme tel');
+eq(rbSt.players[1].hand[1].pitch, 3, 'replay : couleur depuis l\'identifiant');
+eq(rbSt.players[1].hand[0].img, 'https://images.talishar.net/public/cardimages/english/snatch_red.webp', 'replay : image exacte par identifiant');
+eq(rbSt.players[1].deckCount, 3, 'replay : taille du deck');
+eq(rbSt.players[1].character.length, 2, 'replay : personnage à 16 pièces');
+eq(rbSt.players[1].character[1].destroyed, true, 'replay : équipement détruit (statut 0)');
+eq(rbSt.players[1].character[0].slot, 'Weapon', 'replay : emplacement (pièce 15)');
+eq(rbSt.players[1].arsenal[0].faceUp, false, 'replay : arsenal face cachée (7 pièces)');
+eq(rbSt.players[1].discard[0].id, 'x_blue', 'replay : cimetière (3 pièces)');
+eq(rbSt.players[2].hand[0].id, 'y_red', 'replay : main J2 (ligne 19)');
+eq(rbSt.turn, 7, 'replay : tour global'); eq(rbSt.mainPlayer, 2, 'replay : joueur actif');
+eq(RB.parseState('20 20\r\nx'), null, 'replay : état tronqué → null (pas de faux état)');
+
+const rbBundle = {
+  format: 'talishar-replay-bundle', version: 1, playerID: 2,
+  meta: { p1HeroName: 'Bravo', p2HeroName: 'Arakni' },
+  files: {
+    'replayLog.txt': rbLog,
+    'turn_1-1_Gamestate.txt': fakeState({ turn: 1, main: 1, p1Hand: ['snatch_red', 'sink_below_blue'], p1Ars: [{ id: 'art_of_war_yellow' }], p2Hand: ['y_red'] }),
+    'turn_2-2_Gamestate.txt': fakeState({ turn: 2, main: 2, p1Hand: ['a_red'], p2Hand: ['y_red', 'z_blue'] }),
+    'replayState_1.txt': fakeState({ turn: 1, main: 1 }), 'replayState_10.txt': fakeState({ turn: 2, main: 2, life: '12 20' }), 'replayState_2.txt': fakeState({ turn: 1, main: 1 })
+  }
+};
+const rbDec = RB.decode(rbBundle);
+eq(rbDec.stepCount, 3, 'replay : nombre d\'états pas à pas');
+eq(rbDec.final().life[1], 12, 'replay : état final = étape la plus haute (tri numérique)');
+const rbAtt = RB.forRecord(rbBundle);
+eq(rbAtt.byTurn[1].mainSide, 'opp', 'replay : tour de J1 = adversaire quand je suis J2');
+eq(rbAtt.byTurn[1].opp.hand.map(c => c.name).join(','), 'Snatch,Sink Below', 'replay : main adverse au début du tour');
+eq(rbAtt.byTurn[2].me.hand.length, 2, 'replay : ma main au début de mon tour');
+eq(rbAtt.heroes.opp, 'Bravo', 'replay : héros adverse');
+eq(RB.forRecord(Object.assign({}, rbBundle, { playerID: null, meta: {} })), null, 'replay : place inconnue → rien (pas de camp inventé)');
+let rbErr = null; try { RB.decode({ format: 'autre' }); } catch (e) { rbErr = e; }
+assert(rbErr, 'replay : paquet invalide refusé');
+
+// Table : main / arsenal adverses réels au début du tour, retirés au fil du jeu.
+const rbGame = {
+  myName: 'Me', oppName: 'Opp',
+  players: { me: { hero: 'Arakni', equipment: {} }, opp: { hero: 'Bravo', equipment: {} } },
+  lifeSeries: { me: [20, 20], opp: [20, 20] },
+  turns: [
+    { player: 'Opp', turnNumber: 1, label: 'Opp — Tour 1', hand: ['Y'], arsenal: [], events: [
+      { type: 'played', player: 'Opp', card: 'Snatch' },
+      { type: 'played', player: 'Opp', card: 'Art of War', fromArsenal: true },
+      { type: 'combatResult', hit: false }
+    ] },
+    { player: 'Me', turnNumber: 2, label: 'Me — Tour 2', hand: ['Y', 'Z'], arsenal: [], events: [
+      { type: 'played', player: 'Me', card: 'Y' }, { type: 'combatResult', hit: false }
+    ] }
+  ],
+  replay: rbAtt
+};
+const rbTl = BR.buildTimeline(rbGame);
+const rbBanner = rbTl.steps.find(s => s.stage && s.stage.type === 'banner');
+eq((rbBanner.state.oppHandCards || []).map(c => c.nm).join(','), 'Snatch,Sink Below', 'Table : main adverse réelle à la bannière');
+eq((rbBanner.state.oppArsenalCards || []).map(c => c.nm).join(','), 'Art Of War', 'Table : arsenal adverse réel');
+const rbEnd1 = rbTl.steps.filter(s => s.turn === 'Opp — Tour 1' || /Tour 1/.test(String(s.turn))).pop();
+eq(rbEnd1.state.oppHandCards.map(c => c.nm).join(','), 'Sink Below', 'Table : carte jouée retirée de la main adverse');
+eq(rbEnd1.state.oppArsenalCards.length, 0, 'Table : carte jouée depuis l\'arsenal (nom deviné ≈ journal) retirée');
+const rbT2 = rbTl.steps[rbTl.steps.length - 1];
+eq((rbT2.state.oppHandCards || []).map(c => c.nm).join(','), 'A', 'Table : main adverse resynchronisée au tour suivant (J1 = adversaire)');
+const rbNo = BR.buildTimeline(Object.assign({}, rbGame, { replay: { byTurn: { 1: { mainSide: 'me', opp: { hand: [], arsenal: [] } } } } }));
+eq(rbNo.steps[0].state.oppHandCards, null, 'Table : replay incohérent avec le récit (joueur actif) → ignoré');
+
 // ---------- Bilan ----------
 replayGrabberTests().catch(e => { failed++; console.error('  ✗ replay grabber : ' + e.stack); }).then(() => {
   console.log('\n' + passed + ' assertions OK, ' + failed + ' échec(s).');
