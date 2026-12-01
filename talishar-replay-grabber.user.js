@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Talishar Replay Grabber (TEST)
 // @namespace    camille.fab.tools.replay
-// @version      0.1.0
+// @version      0.1.1
 // @description  TEST — sauvegarde chaque partie terminée en replay Talishar, télécharge le zip officiel, le recompresse dans le navigateur (paquet JSON gzip) et l'enregistre sur ton poste, puis libère l'emplacement de replay créé. N'envoie RIEN à Fab-replay pour l'instant.
 // @author       ColinCamille
 // @match        *://talishar.net/*
@@ -37,7 +37,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '0.1.0';
+  const VERSION = '0.1.1';
   const BUNDLE_FORMAT = 'talishar-replay-bundle';
   const BUNDLE_VERSION = 1;
 
@@ -181,6 +181,42 @@
     }
     return new Uint8Array(await r.arrayBuffer());
   }
+  // Les derniers paquets restent aussi dans le navigateur (IndexedDB de talishar.net, quota distinct
+  // du localStorage partagé avec Talishar) : le bouton ⬇ les télécharge par un vrai clic, au cas où le
+  // navigateur bloque le téléchargement automatique (Firefox).
+  const IDB_NAME = 'fabReplayGrabber', IDB_STORE = 'bundles', KEEP = 5;
+  function idb() {
+    return new Promise((ok, ko) => {
+      const rq = indexedDB.open(IDB_NAME, 1);
+      rq.onupgradeneeded = () => rq.result.createObjectStore(IDB_STORE, { keyPath: 'name' });
+      rq.onsuccess = () => ok(rq.result); rq.onerror = () => ko(rq.error);
+    });
+  }
+  async function idbAll() {
+    const db = await idb();
+    return new Promise((ok, ko) => {
+      const rq = db.transaction(IDB_STORE).objectStore(IDB_STORE).getAll();
+      rq.onsuccess = () => ok(rq.result.sort((a, b) => b.at - a.at)); rq.onerror = () => ko(rq.error);
+    });
+  }
+  async function keepBundle(name, bytes) {
+    try {
+      const db = await idb(), old = (await idbAll()).slice(KEEP - 1);
+      await new Promise((ok, ko) => {
+        const tx = db.transaction(IDB_STORE, 'readwrite'), st = tx.objectStore(IDB_STORE);
+        st.put({ name, at: Date.now(), bytes });
+        for (const o of old) st.delete(o.name);
+        tx.oncomplete = ok; tx.onerror = () => ko(tx.error);
+      });
+    } catch (e) { log('⚠ copie locale impossible : ' + e.message); }
+  }
+  async function downloadKept() {
+    const all = await idbAll().catch(() => []);
+    if (!all.length) { log('aucun paquet gardé pour l’instant.'); return; }
+    for (const b of all) saveLocal(b.bytes, b.name);
+    log('⬇ ' + all.length + ' paquet(s) téléchargé(s) : ' + all.map(b => b.name).join(', '));
+  }
+
   function saveLocal(bytes, name) {
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/gzip' }));
     const a = document.createElement('a');
@@ -208,7 +244,9 @@
       const zip = await downloadZip(replayNumber);
       const bundle = await buildBundle(await readZip(zip), { endedAt: g.endedAt || null, playerID: g.playerID || null });
       const gz = await packBundle(bundle);
-      saveLocal(gz, bundleFileName(bundle.meta, g.endedAt));
+      const fname = bundleFileName(bundle.meta, g.endedAt);
+      await keepBundle(fname, gz);
+      saveLocal(gz, fname);
       log('✔ ' + label + ' : zip ' + ko(zip.length) + ' → paquet ' + ko(gz.length) + ' (' + Object.keys(bundle.files).length + ' fichiers).');
     } finally {
       if (created) {   // ne supprime QUE le replay créé par ce script
@@ -256,19 +294,26 @@
   }
   function mount() {
     box = document.createElement('div');
+    box.id = 'fab-replay-grabber-test';
     box.style.cssText = 'position:fixed;right:8px;bottom:8px;z-index:2147483646;max-width:340px;font:12px/1.35 system-ui,sans-serif;'
       + 'background:rgba(20,22,28,.92);color:#e8eaef;border:1px solid #3a3f4b;border-radius:6px;padding:6px 8px;';
     box.innerHTML = '<div style="display:flex;gap:6px;align-items:center;cursor:pointer" class="hd"><b>🎞 Replay Grabber TEST v' + VERSION + '</b>'
       + '<span style="margin-left:auto;opacity:.7" class="tg">▾</span></div>'
       + '<div class="bd"><div class="st" style="margin:4px 0;opacity:.85"></div>'
       + '<pre class="lg" style="margin:0 0 6px;white-space:pre-wrap;max-height:9em;overflow:auto;font:11px/1.3 ui-monospace,monospace;opacity:.85"></pre>'
-      + '<button class="go">Vérifier maintenant</button> <button class="pz">Pause</button></div>';
+      + '<button class="go">Vérifier maintenant</button> <button class="dl">⬇ Derniers paquets</button> <button class="pz">Pause</button></div>';
     for (const b of box.querySelectorAll('button')) b.style.cssText = 'font:11px system-ui;padding:2px 6px;cursor:pointer';
     box.querySelector('.hd').onclick = () => {
       const bd = box.querySelector('.bd'); const open = bd.style.display !== 'none';
       bd.style.display = open ? 'none' : ''; box.querySelector('.tg').textContent = open ? '▸' : '▾';
     };
     box.querySelector('.go').onclick = () => sweep(true);
+    box.querySelector('.dl').onclick = () => downloadKept();
+    // Talishar met « visibility: hidden » sur ce qui entoure son appli : on force l'affichage.
+    for (const [k, v] of [['visibility', 'visible'], ['display', 'block'], ['opacity', '1']]) box.style.setProperty(k, v, 'important');
+    const css = document.createElement('style');   // et sur tout le contenu du widget (sélecteur par id, prioritaire)
+    css.textContent = '#fab-replay-grabber-test, #fab-replay-grabber-test * { visibility: visible !important; opacity: 1 !important; }';
+    document.head.appendChild(css);
     box.querySelector('.pz').onclick = () => { lsSet(LS_PAUSED, !lsGet(LS_PAUSED, false)); render(); };
     document.body.appendChild(box);
     render();
