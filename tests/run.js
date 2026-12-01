@@ -617,6 +617,39 @@ assert(eqLast.state.meEquipGone.indexOf('helm of might and magic') >= 0, 'équip
 eq(eqLast.state.oppEquipGone.length, 0, 'équipement adverse intact (non retiré)');
 eq(eqTl.steps[0].state.meEquipGone.length, 0, 'équipement présent avant sa destruction (bannière)');
 
+// Repli d'images Talishar : table nom → identifiant EXACT tirée du log.
+const span = (id, nm) => "<span onmouseover=\"ShowDetail(event,'./WebpImages/" + id + ".webp')\" onmouseout='HideCardDetail()'>" + nm + '</span>';
+const idGame = {
+  myName: 'Me', oppName: 'Opp',
+  players: {
+    me: { hero: 'Dr. Mortimer, Blight of the Pits', equipment: { arms: { name: 'Cadaver Handlers', id: 'cadaver_handlers' } } },
+    opp: { hero: 'Dorinthea Ironsong', equipment: {} }
+  },
+  endStats: { me: { heroId: 'dr_mortimer_blight_of_the_pits', oppHeroId: 'dorinthea_ironsong' } },
+  rawChatLog: [
+    'Player 1 played ' + span('inertia_trap_red', 'Inertia Trap'),
+    'Player 2 played ' + span('run_through_red', 'Run Through') + ' and ' + span('run_through_blue', 'Run Through'),
+    'Player 1 played ' + span('fyendals_spring_tunic', 'Fyendal&#39;s Spring Tunic'),
+    'Player 1 ' + span('ARC000', 'Bogus Upper')
+  ],
+  lifeSeries: { me: [40], opp: [40] },
+  turns: [{ player: 'Me', label: 'Me — Tour 1', hand: [], arsenal: [], events: [
+    { type: 'played', player: 'Me', card: 'Viral Diffusion', cardId: 'viral_diffusion_red', pitch: 1 }
+  ] }]
+};
+const ids = BR.buildTimeline(idGame).cardIds;
+eq(BR.pickCardId(ids, 'Inertia Trap', null), 'inertia_trap_red', 'id unique sans pitch → retenu');
+eq(BR.pickCardId(ids, 'Inertia Trap', 3), null, 'pitch bleu mais seul le rouge vu → aucune image (pas de mauvaise couleur)');
+eq(BR.pickCardId(ids, 'Run Through', null), null, 'deux couleurs vues, pitch inconnu → ambigu → rien');
+eq(BR.pickCardId(ids, 'Run Through', 3), 'run_through_blue', 'pitch connu → impression de cette couleur');
+eq(BR.pickCardId(ids, 'Cadaver Handlers', null), 'cadaver_handlers', 'équipement : id du bloc META');
+eq(BR.pickCardId(ids, 'Cadaver Handlers', 2), 'cadaver_handlers', 'mono-impression : pitch ignoré');
+eq(BR.pickCardId(ids, 'Dr. Mortimer, Blight of the Pits', null), 'dr_mortimer_blight_of_the_pits', 'héros : heroId des stats de fin');
+eq(BR.pickCardId(ids, "Fyendal's Spring Tunic", null), 'fyendals_spring_tunic', 'entité HTML décodée dans le nom');
+eq(BR.pickCardId(ids, 'Viral Diffusion', 1), 'viral_diffusion_red', 'id porté par un événement');
+eq(BR.pickCardId(ids, 'Bogus Upper', null), null, 'identifiant non conforme (majuscules) ignoré');
+eq(BR.pickCardId(ids, 'Carte Inconnue', null), null, 'carte jamais vue → rien');
+
 // Fin de partie hors combat (dégâts d'arcane via activation) → étape terminale.
 const winGame = {
   myName: 'Me', oppName: 'Opp',

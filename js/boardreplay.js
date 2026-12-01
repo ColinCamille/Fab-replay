@@ -31,6 +31,62 @@
     // Le héros n'a qu'une impression → on ne lui passe jamais de pitch.
     return fn(name, hero ? undefined : pitch).then(u => (_img[k] = u || null)).catch(() => (_img[k] = null));
   }
+  // ---------- Repli : CDN Talishar par identifiant EXACT ----------
+  // goagain n'a pas toujours les sets les plus récents (ex. Dr. Mortimer, Inertia
+  // Trap → tuile texte). Le log Talishar, lui, porte l'identifiant de chaque carte
+  // (<span … ShowDetail(event,'…/<cardId>.webp')>Nom</span>, cardId coloré
+  // _red/_yellow/_blue) → on construit nom → [cardIds] pour la partie et, quand
+  // goagain ne renvoie rien, on prend l'image du CDN Talishar. Seulement si
+  // l'identifiant est SANS ambiguïté (théâtre d'erreur : pas d'image > mauvaise).
+  const TALISHAR_IMG = 'https://images.talishar.net/public/cardimages/english/';
+  const COLOR_SUFFIX = { 1: '_red', 2: '_yellow', 3: '_blue' };
+  const unent = s => String(s).replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&').trim();
+  function collectCardIds(GAME) {
+    const map = {};
+    const add = (name, id) => {
+      if (!name || !id || !/^[a-z0-9_]+$/.test(id)) return;
+      const k = norm(unent(name)); if (!k) return;
+      const arr = map[k] || (map[k] = []);
+      if (arr.indexOf(id) < 0) arr.push(id);
+    };
+    const re = /ShowDetail\(event,\s*'(?:[^']*\/)?([A-Za-z0-9_]+)\.webp'\)[^>]*>([^<]+)</g;
+    (Array.isArray(GAME.rawChatLog) ? GAME.rawChatLog : []).forEach(line => {
+      let m; re.lastIndex = 0;
+      while ((m = re.exec(String(line)))) add(m[2], m[1]);
+    });
+    (GAME.turns || []).forEach(t => (t.events || []).forEach(e => {
+      if (e.card && e.cardId) add(e.card, e.cardId);
+      if (Array.isArray(e.cards) && Array.isArray(e.cardIds)) e.cards.forEach((c, k) => add(c, e.cardIds[k]));
+    }));
+    ['me', 'opp'].forEach(sd => {
+      const pl = (GAME.players && GAME.players[sd]) || {};
+      const eqp = pl.equipment || {};
+      Object.keys(eqp).forEach(k => { const it = eqp[k]; if (it) add(it.name, it.id); });
+    });
+    const es = GAME.endStats && GAME.endStats.me;
+    if (es) {
+      if (GAME.players && GAME.players.me) add(GAME.players.me.hero, es.heroId);
+      if (GAME.players && GAME.players.opp) add(GAME.players.opp.hero, es.oppHeroId);
+    }
+    return map;
+  }
+  // Identifiant à utiliser pour (nom, pitch) : avec un pitch connu, seule
+  // l'impression de cette couleur (ou une carte mono-impression sans suffixe) ;
+  // sans pitch, seulement si la partie n'a vu qu'UN identifiant pour ce nom.
+  function pickCardId(map, name, pitch) {
+    const ids = map && map[norm(name)];
+    if (!ids || !ids.length) return null;
+    const colored = id => /_(red|yellow|blue)$/.test(id);
+    if (pitch === 1 || pitch === 2 || pitch === 3) {
+      const m = ids.filter(id => id.slice(-COLOR_SUFFIX[pitch].length) === COLOR_SUFFIX[pitch]);
+      if (m.length === 1) return m[0];
+      const plain = ids.filter(id => !colored(id));
+      return plain.length === 1 ? plain[0] : null;
+    }
+    return ids.length === 1 ? ids[0] : null;
+  }
+  let CUR_IDS = {};   // table de la partie montée (une seule Table à la fois)
+
   function paintArt(scope) {
     scope.querySelectorAll('.br-art[data-card]').forEach(art => {
       if (art.dataset.painted) return;
@@ -38,14 +94,25 @@
       if (!name) return;
       art.dataset.painted = '1';
       const pv = parseInt(art.getAttribute('data-pitch'), 10);
-      resolveImg(name, art.hasAttribute('data-hero'), pv).then(u => {
-        if (!u) return;
+      const apply = u => {
+        // Forme du héros changée entre-temps (setHeroForm) → image périmée.
+        if (art.getAttribute('data-card') !== name) return;
         art.style.backgroundImage = 'url("' + u + '")';
         art.classList.add('has-img');
         // La carte porte déjà son nom imprimé → on masque le nom en
         // surimpression (marqueur sur la tuile parente ; cf. CSS .br-imgok).
         const tile = art.closest('.br-gcard,.br-zcard,.br-pcard,.br-tok');
         if (tile) tile.classList.add('br-imgok');
+      };
+      resolveImg(name, art.hasAttribute('data-hero'), pv).then(u => {
+        if (u) { apply(u); return; }
+        const id = pickCardId(CUR_IDS, name, pv);
+        if (!id || typeof Image === 'undefined') return;
+        // Préchargement : si le CDN n'a pas l'image, on garde la tuile texte
+        // (une tuile vide serait pire que le nom).
+        const url = TALISHAR_IMG + id + '.webp', im = new Image();
+        im.onload = () => apply(url);
+        im.src = url;
       });
     });
   }
@@ -1070,7 +1137,7 @@
       return !!s && (((s.count || 0) > 0) || !!(s.cards && s.cards.length));
     });
     const usesSoul = { me: soulSideUsed('me'), opp: soulSideUsed('opp') };
-    return { players, myName: MY, oppName: OPP, hero: HERO, steps, usesSoul };
+    return { players, myName: MY, oppName: OPP, hero: HERO, steps, usesSoul, cardIds: collectCardIds(GAME) };
   }
 
   // ============================================================
@@ -1153,6 +1220,7 @@
   function mount(container, GAME) {
     if (!container || !GAME || !GAME.turns) return;
     const data = buildTimeline(GAME), steps = data.steps, P = data.players;
+    CUR_IDS = data.cardIds || {};
     if (!steps.length) { container.innerHTML = '<div class="br-empty">Pas d\'action à rejouer pour cette partie.</div>'; return; }
 
     // Tokens/permanents qui RESTENT en jeu : affichés en ligne à droite du
@@ -1655,6 +1723,6 @@
     relayout();
   }
 
-  root.BoardReplay = { mount, buildTimeline };
+  root.BoardReplay = { mount, buildTimeline, pickCardId };
   if (typeof module === 'object' && module.exports) module.exports = root.BoardReplay;
 })(typeof self !== 'undefined' ? self : this);
