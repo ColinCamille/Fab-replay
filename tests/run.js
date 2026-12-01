@@ -954,6 +954,31 @@ const cwTl = BR.buildTimeline({
   ]
 });
 eq((cwTl.players.me.createdWeapons || []).map(w => w.name).join(','), 'Graphene Chelicera', 'arme créée : détectée (activée + attaquante de la chaîne + jamais au cimetière)');
+
+// Table (colonne Partie / duel) : défense EFFECTIVE du lien de combat portée par
+// l'étape, taille du deck (LIFE SNAPSHOTS) portée par l'état.
+const dkTl = BR.buildTimeline({
+  myName: 'Me', oppName: 'Opp',
+  players: { me: { hero: 'Me', equipment: {} }, opp: { hero: 'Opp', equipment: {} } },
+  lifeSeries: { me: [40, 40], opp: [40, 40] },
+  turns: [
+    { player: 'Opp', label: 'Opp — Tour 1', hand: [], arsenal: [], grave: { me: [], opp: [] },
+      life: { me: 40, opp: 40, myDeck: 53, oppDeck: 63 },
+      chain: [{ turn: 'Opp#1', card: 'Dawnblade', power: 7, defense: 7, kw: [] }],
+      events: [
+        { type: 'activated', player: 'Opp', card: 'Dawnblade' },
+        { type: 'blocked', player: 'Me', cards: ['Cut to the Chase'] },
+        { type: 'combatResult', hit: false }
+      ] }
+  ]
+});
+const dkClash = dkTl.steps.filter(x => x.stage && x.stage.type === 'clash')[0];
+assert(!!dkClash, 'duel : étape de combat produite');
+eq(dkClash && dkClash.stage.atk.power, 7, 'duel : attaque effective');
+eq(dkClash && dkClash.stage.atk.def, 7, 'duel : défense effective de la chaîne');
+eq(dkTl.steps.slice(-1)[0].state.deck.me, 53, 'deck (moi) au début du tour');
+eq(dkTl.steps.slice(-1)[0].state.deck.opp, 63, 'deck (adversaire) au début du tour');
+eq(BR.buildTimeline(winGame).steps[0].state.deck.me, null, 'deck inconnu sans LIFE SNAPSHOTS → null (pas de fausse valeur)');
 const cwSteps = cwTl.steps;
 assert(cwSteps[0].state.meBorn.indexOf('graphene chelicera') < 0, 'arme créée : absente du plateau AVANT son activation');
 assert(cwSteps.slice(-1)[0].state.meBorn.indexOf('graphene chelicera') >= 0, 'arme créée : présente sur le plateau à partir de son activation');

@@ -56,7 +56,7 @@ Supabase `games` (raw = log brut)    ← source de vérité
 |---|---|
 | `index.html` | App entière : routeur (dashboard/replay), UI compte+amis, import, cache-bust `?v=N`. |
 | `talishar-parser.js` | **Pur, testable en Node.** Log brut → *game record* normalisé (`turns[].events`, `chain`, `heroForm`, `endStats`, `health`, `rawChatLog`…). `classifyLine()` = 1 ligne → événement. |
-| `js/boardreplay.js` | Vue **Table** (plateau rejoué). `buildTimeline(GAME)` (pur, testable) → étapes ; `fitBoard()` (mise à l'échelle) ; transformations de héros. |
+| `js/boardreplay.js` | Vue **Table** (plateau rejoué). `buildTimeline(GAME)` (pur, testable) → étapes ; `fitBoard()` (mise à l'échelle) ; transformations de héros. Disposition du **tapis officiel** (grille 9 colonnes par camp, comme le plateau Talishar), **tuiles carrées** (haut de carte + bande du bas, pur CSS), colonne **Partie** (PV, chaîne du tour), barre de lecture par **tours** (points de dégâts, ← →). |
 | `js/replay.js` | Vue **Déroulé** (fil tour par tour, passes d'armes). |
 | `js/dashboard.js` | **Tableau de bord** (agrégations winrate/matchups/cartes). `aggregate()` pur. |
 | `js/images.js` | Résolution d'images de cartes via **goagain.dev** (`resolveCardMeta(name, pitch)`, `resolveHeroCardImage(name)`). Cache localStorage. |
@@ -156,7 +156,10 @@ des parties d'un **ami accepté**).
   `pitch` en **chaîne** `"1"/"2"/"3"`, et images dans **`printings[].image_url`**).
   D'où : pour la couleur d'une carte, on filtre par `pitch` ; pour un héros
   multi-formes, plusieurs objets (« Arakni », « Arakni, Funnel Web »…, certains de
-  type `Demi-Hero`). C'est notre SEULE source d'images. Donne aussi le **texte des cartes**
+  type `Demi-Hero`). C'est notre source d'images principale ; la **Table** se replie sur
+  le CDN Talishar (`images.talishar.net/public/cardimages/english/<cardId>.webp`) quand
+  goagain n'a pas la carte (sets récents), avec l'**identifiant exact** tiré du log
+  (`collectCardIds`/`pickCardId` ; ambigu = pas d'image). Donne aussi le **texte des cartes**
   (`functional_text`, `cost`, `power`, `defense`…) → utile pour analyser une
   partie. **Accessible depuis le sandbox** (cf. §8) : `curl` direct.
 

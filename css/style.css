@@ -1231,189 +1231,128 @@ footer a{color:var(--text-dim)}
 .hx-toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 
 /* ============================================================
-   BOARD REPLAY — vue « table + timeline » (onglet Table du replay).
+   BOARD REPLAY — vue « Table » (onglet Table du replay).
    Toutes les classes sont préfixées « br- » : aucune collision avec le
    reste du site (qui a déjà .verdict, .card, .slot, .stage, .hand…).
+   Disposition du TAPIS OFFICIEL (comme le plateau Talishar) : par camp,
+   équipement en colonne, armes de part et d'autre du héros, arsenal côté
+   joueur, pitch/deck/cimetière/banni à droite. Tuiles CARRÉES (haut de la
+   carte + bande du bas, cf. .br-art.has-img) ; la carte entière reste
+   visible au survol (aperçu) et dans le zoom de zone.
+   Mobile d'abord (--t = 36px) ; PC ≥ 900px : colonne « Partie » à droite.
    ============================================================ */
-#boardReplay{position:relative}
-.br-wrap{padding:4px 2px 2px}
+#boardReplay{position:relative;--t:36px}
 .br-empty{padding:24px 12px;text-align:center;color:var(--text-dim);font-size:.85rem}
-/* Bouton plein écran (coin haut-droit du plateau) — améliore la lisibilité. */
-.br-fsbtn{position:absolute;top:6px;right:6px;z-index:6;width:34px;height:34px;border-radius:9px;
-  display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:1rem;line-height:1;
-  background:rgba(12,15,23,.85);border:1px solid var(--line-2);color:var(--text);
-  box-shadow:0 4px 14px rgba(0,0,0,.5);transition:.15s}
-.br-fsbtn:hover{border-color:var(--accent,var(--gold));color:var(--accent,var(--gold))}
+/* Mobile : une seule colonne. .br-mat et .br-panel s'effacent (display:contents)
+   pour que chaque carte « Partie » se place au-dessus / au-dessous de SON
+   champ (order), la chaîne du tour juste au-dessus du combat. */
+.br-wrap{display:flex;flex-direction:column;gap:8px;padding:2px}
+.br-mat,.br-panel{display:contents}
+.br-pl.br-opp{order:1} .br-field.br-opp{order:2} .br-chain{order:3} .br-mid{order:4}
+.br-field.br-me{order:5} .br-pl.br-me{order:6} .br-handrow{order:7} .br-player{order:8}
 /* Plein écran (repli CSS, marche partout dont iOS) : le plateau occupe toute la
-   fenêtre → fitBoard récupère la hauteur et agrandit les cartes. */
+   fenêtre → fitBoard cale l'échelle sur la hauteur. */
 #boardReplay.br-fs{position:fixed;inset:0;z-index:2000;height:auto;margin:0;width:auto;max-width:none;
-  background:var(--bg);overflow-x:hidden;overflow-y:auto;padding:6px}
-#boardReplay.br-fs .br-fsbtn{position:fixed;top:10px;right:12px}
-.br-toolbar{display:flex;gap:7px;justify-content:center;margin-bottom:10px}
-.br-tool{width:44px;height:38px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--text);font-size:1rem;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:.15s}
-.br-tool:hover{border-color:var(--accent-dim,var(--gold-dim));background:var(--panel-2)}
-.br-tool:disabled{opacity:.35;cursor:default}
-.br-tool:focus-visible{outline:2px solid var(--accent,var(--gold));outline-offset:2px}
-.br-tool.br-play{font-size:1.05rem;color:#141414;background:var(--accent,var(--gold));border-color:var(--accent,var(--gold))}
-.br-mat{position:relative;display:flex;flex-direction:column;gap:7px;
-  background:radial-gradient(150% 100% at 50% 42%,#16223b,#0a0e18 82%);
-  border:1px solid var(--line);border-radius:14px;padding:9px 8px;
-  box-shadow:inset 0 0 90px rgba(0,0,0,.5),inset 0 0 0 1px rgba(255,255,255,.02)}
-/* Hauteur RÉSERVÉE = celle d'une carte en main (54px × 5/7 ≈ 76px) : la ligne
-   ne se réduit pas quand une main se vide (« main vide »), donc le plateau ne
-   saute plus entre étapes sur mobile. Desktop : override à 100px plus bas. */
-.br-hand{display:flex;gap:4px;justify-content:center;min-height:80px;align-items:center;flex-wrap:nowrap;overflow-x:auto;padding:2px}
-.br-handempty{font:.6rem 'JetBrains Mono',monospace;color:var(--text-faint)}
-.br-back{width:34px;height:46px;flex:0 0 auto;border-radius:5px;border:1px solid #5b1e22;background:linear-gradient(160deg,#7a2a2f,#3c1417);position:relative;box-shadow:inset 0 0 0 2px #0000002e}
-.br-back::after{content:"FaB";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:700 .5rem/1 'JetBrains Mono',monospace;color:#e9c07a99;letter-spacing:.05em}
-/* Champ d'un joueur : rail (cimetière·deck·pitch) | héros+équipement | arsenal.
-   Rails empilés en colonne sur mobile (compact) ; passent en rangée sur desktop. */
-.br-field{position:relative;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px;
+  background:var(--bg);overflow-x:hidden;overflow-y:auto;padding:8px}
+
+/* ---------- Champ d'un joueur : grille du tapis (9 colonnes × 3 rangées) ---------- */
+.br-field{position:relative;display:grid;
+  grid-template-columns:var(--t) var(--t) minmax(0,1fr) var(--t) var(--t) var(--t) minmax(0,1fr) var(--t) var(--t);
+  grid-template-rows:repeat(3,var(--t));gap:10px 4px;padding:10px 6px;
   background:radial-gradient(120% 120% at 50% 50%,rgba(20,26,41,.72),rgba(10,14,24,.72));
-  border:1px solid var(--line);border-radius:12px;padding:7px 8px}
-.br-field.br-active.br-opp{box-shadow:inset 0 0 0 1px #8b6bff55,0 0 20px rgba(139,107,255,.12)}
-.br-field.br-active.br-me{box-shadow:inset 0 0 0 1px rgba(201,162,39,.42),0 0 20px rgba(201,162,39,.12)}
-.br-rail{display:flex;flex-direction:column;gap:5px;align-items:center;flex:0 0 auto}
-/* Mobile : rail gauche en 2×2 (cimetière·deck / pitch·banni) → plus compact
-   en hauteur, ce qui remonte les boutons et laisse la place au héros. */
-.br-rail.br-left{display:grid;grid-template-columns:repeat(2,44px);grid-auto-rows:calc(44px * 7 / 5);gap:5px;align-content:center}
-.br-rail.br-right{justify-self:end}
-.br-zpair{display:flex;flex-direction:column;align-items:center;gap:2px}
-.br-zlbl{font:600 .5rem/1 'JetBrains Mono',monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--text-faint);white-space:nowrap}
-/* Cluster = équipement | HÉROS (ancre centrale) | armes. Les colonnes latérales
-   1fr sont symétriques → le héros est toujours au centre, quel que soit le
-   nombre d'armes → les deux camps s'alignent verticalement (fini le décalage). */
-.br-cluster{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;justify-items:center;gap:5px}
-.br-cluster>.br-equip{justify-self:end}
-.br-wpns{justify-self:start;display:flex;align-items:center;gap:5px}
-.br-wpns>.br-gcard{width:50px;aspect-ratio:5/7}
-.br-equip{display:grid;grid-template-columns:repeat(2,44px);grid-auto-rows:calc(44px * 7 / 5);gap:4px}
-/* Dimensions des tuiles — mobile (héros/équipement/arme agrandis). */
-.br-rail .br-slot,.br-rail .br-deck{width:44px;aspect-ratio:5/7;min-height:0;height:auto}
-.br-equip .br-gcard{width:44px;aspect-ratio:5/7}
-.br-cluster>.br-gcard{width:50px;aspect-ratio:5/7}
-.br-cluster>.br-gcard.br-hero{width:64px}
-.br-gcard{border-radius:6px;overflow:hidden;border:1px solid var(--line);background:linear-gradient(160deg,var(--panel-2),var(--panel));position:relative}
-/* Équipement détruit (armure/arme cassée) : retiré du plateau pour refléter
-   l'état réel du jeu (cf. boardreplay applyEquipState). */
-.br-gcard.br-broken{display:none}
-/* Arme CRÉÉE en jeu (ex. Graphene Chelicera, pouvoir Arakni Orb-Weaver) : cachée
-   tant qu'elle n'est pas encore apparue à l'étape courante (cf. applyBornState). */
-.br-gcard.br-unborn{display:none}
-/* Équipement dont la capacité a été activée ce tour-ci : grisé (« épuisé »),
-   réarmé au tour suivant. */
+  border:1px solid var(--line);border-radius:12px;transition:box-shadow .2s}
+.br-field.br-active.br-opp{box-shadow:0 0 0 1px rgba(139,107,255,.6),0 0 22px rgba(139,107,255,.16)}
+.br-field.br-active.br-me{box-shadow:0 0 0 1px rgba(201,162,39,.55),0 0 22px rgba(201,162,39,.14)}
+.br-cell{position:relative;min-width:0;display:flex;align-items:center;justify-content:center}
+.br-cell-start{justify-content:flex-start}
+.br-wpns{display:flex;align-items:center;gap:inherit;gap:6px}
+/* Tuiles du champ (équipement, héros, armes, zones, deck) : carrés de --t. */
+.br-gcard,.br-slot,.br-deck,.br-tok{width:var(--t);height:var(--t);box-sizing:border-box;flex:0 0 auto}
+.br-gcard{position:relative;border-radius:7px;overflow:hidden;border:1px solid var(--line);background:linear-gradient(160deg,var(--panel-2),var(--panel))}
+.br-gcard.br-hero.br-opp{box-shadow:0 0 0 2px var(--violet),0 0 12px rgba(139,107,255,.45)}
+.br-gcard.br-hero.br-me{box-shadow:0 0 0 2px var(--accent,var(--gold)),0 0 12px rgba(var(--accent-rgb),.35)}
+/* Équipement détruit / arme pas encore créée : retiré du plateau (cf. applyEquipState, applyBornState). */
+.br-gcard.br-broken,.br-gcard.br-unborn{display:none}
+/* Capacité activée ce tour : grisé (« épuisé »), réarmé au tour suivant. */
 .br-gcard.br-used{opacity:.42;filter:grayscale(.75)}
 .br-gcard.br-used::after{content:'';position:absolute;inset:0;background:repeating-linear-gradient(-45deg,transparent,transparent 5px,rgba(0,0,0,.18) 5px,rgba(0,0,0,.18) 10px);pointer-events:none}
-/* La vignette EST la carte : l'image remplit toute la tuile (portrait), le nom
-   est en surimpression en bas. Fini la fine bande mal cadrée. */
+
+/* ---------- Image d'une carte ---------- */
 .br-art{position:absolute;inset:0;background:radial-gradient(120% 90% at 30% 10%,#2a3350,#141a29) center/cover no-repeat}
-.br-gcard.br-me .br-art{background-image:radial-gradient(120% 90% at 30% 10%,#4a3a1e,#1a1710)}
-.br-gcard.br-opp .br-art{background-image:radial-gradient(120% 90% at 30% 10%,#2d2a4d,#15142a)}
-/* contain : la carte ENTIÈRE est toujours visible, jamais recadrée/coupée
-   (au pire un fin liseré sombre si son ratio diffère de la tuile). */
+.br-gcard.br-me .br-art,.br-zcard.br-me .br-art,.br-pcard.br-me .br-art,.br-tok.br-me .br-art{background-image:radial-gradient(120% 90% at 30% 10%,#4a3a1e,#1a1710)}
+.br-gcard.br-opp .br-art,.br-zcard.br-opp .br-art,.br-pcard.br-opp .br-art,.br-tok.br-opp .br-art{background-image:radial-gradient(120% 90% at 30% 10%,#2d2a4d,#15142a)}
 .br-art.has-img{background-size:contain;background-repeat:no-repeat;background-position:center}
-/* Image chargée → la carte porte son nom : on masque le nom en surimpression.
-   Spécificité tuile+imgok pour battre .br-zcard/.br-pcard .br-nm (display:-webkit-box). */
+/* TUILE CARRÉE (sur le plateau, pas dans le zoom) : comme Talishar, on garde le
+   HAUT de la carte (nom, pitch, coût, illustration) + la BANDE DU BAS (type,
+   attaque, défense) et on retire le texte de règles. Deux calques qui héritent
+   de l'image de .br-art : haut = 82,67 % de la tuile calé en haut, bas =
+   17,33 % calé en bas (proportions d'une carte 450×628 : 372 px + 78 px). */
+.br-mat .br-art.has-img{background-size:0 0}
+.br-mat .br-art.has-img::before,.br-mat .br-art.has-img::after{content:'';position:absolute;left:0;right:0;
+  background-image:inherit;background-repeat:no-repeat;background-size:100% auto}
+.br-mat .br-art.has-img::before{top:0;height:82.67%;background-position:center top}
+.br-mat .br-art.has-img::after{bottom:0;height:17.33%;background-position:center bottom}
+/* Image chargée → la carte porte son nom : on masque le nom en surimpression. */
 .br-gcard.br-imgok .br-lab,.br-zcard.br-imgok .br-nm,.br-pcard.br-imgok .br-nm,.br-tok.br-imgok .br-nm{display:none}
-/* Plateau épuré : on retire les libellés de zones/emplacements (TÊTE, ARSENAL,
-   PITCH, CIMETIÈRE, ARME, DECK…). La position et le visuel suffisent. */
-.br-slot-t,.br-slot-tag{display:none}
-.br-slot:not(.br-filled){font-size:0}
-.br-lab{position:absolute;left:0;right:0;bottom:0;z-index:2;font-size:.5rem;line-height:1.05;padding:9px 3px 3px;color:#e9e6da;background:linear-gradient(to top,rgba(0,0,0,.94),rgba(0,0,0,.45) 60%,transparent);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-shadow:0 1px 2px #000}
-.br-slot-t{font-size:.5rem;text-transform:uppercase;letter-spacing:.06em;color:#cdd2e0;position:absolute;top:2px;left:3px;z-index:2;text-shadow:0 1px 3px #000}
+/* Pas d'image (théâtre d'erreur : jamais une fausse) → nom en surimpression. */
+.br-lab,.br-zcard .br-nm,.br-pcard .br-nm,.br-tok .br-nm{position:absolute;left:0;right:0;bottom:0;z-index:2;font-size:.44rem;line-height:1.05;
+  padding:8px 2px 2px;color:#e9e6da;text-align:center;background:linear-gradient(to top,rgba(0,0,0,.94),rgba(0,0,0,.4) 60%,transparent);
+  display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;text-shadow:0 1px 2px #000}
 .br-gcard.br-hero .br-lab{color:#fff;font-weight:700}
-.br-slot{height:100%;min-height:62px;border-radius:6px;border:1px dashed #33405e;background:#0f1420;display:flex;align-items:center;justify-content:center;text-align:center;font-size:.56rem;text-transform:uppercase;letter-spacing:.06em;color:var(--text-faint);padding:2px}
-.br-deck{min-height:62px;border-radius:6px;border:1px solid #5b1e22;position:relative;background:linear-gradient(160deg,#7a2a2f,#3c1417)}
-.br-deck::before{content:"";position:absolute;top:50%;left:0;right:0;transform:translateY(-50%);text-align:center;font:700 .5rem/1 'JetBrains Mono',monospace;color:#e9c07a99;letter-spacing:.08em}
-/* Emplacement « soul » (Boltyn, Breaker of Dawn…) : liseré doré + glyphe d'aile
-   quand il est vide, pour le distinguer des autres zones. Présent seulement pour
-   les héros à soul (cf. buildZone/usesSoul). */
-.br-slot.p-soul{border-color:#8a6d1e;background:linear-gradient(160deg,#2a2410,#15130a)}
-.br-slot.p-soul:not(.br-filled)::before{content:"\2727";font-size:1.15rem;line-height:1;color:#e9c07a99}
-.br-slot.br-filled{padding:0;border-style:solid;position:relative;overflow:visible}
-.br-slot-tag{position:absolute;top:-6px;left:50%;transform:translateX(-50%);font:700 .44rem/1 'JetBrains Mono',monospace;letter-spacing:.05em;text-transform:uppercase;color:var(--text-dim);background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:1px 4px;white-space:nowrap;z-index:2}
-.br-zcard{width:100%;height:100%;border-radius:5px;overflow:hidden;position:relative;background:linear-gradient(160deg,var(--panel-2),var(--panel));border:1px solid var(--line)}
-.br-zcard.br-me .br-art{background-image:radial-gradient(120% 90% at 30% 10%,#4a3a1e,#1a1710)}
-.br-zcard.br-opp .br-art{background-image:radial-gradient(120% 90% at 30% 10%,#2d2a4d,#15142a)}
-.br-zcard .br-nm{position:absolute;left:0;right:0;bottom:0;z-index:2;font-size:.5rem;line-height:1.05;padding:8px 2px 2px;color:#e9e6da;text-align:center;background:linear-gradient(to top,rgba(0,0,0,.94),rgba(0,0,0,.4) 60%,transparent);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-shadow:0 1px 2px #000}
+
+/* ---------- Zones (pitch, cimetière, banni, arsenal, soul) et deck ---------- */
+/* Libellé TOUJOURS visible : vide = texte dans le cadre pointillé ; rempli =
+   étiquette « Cimetière 7 » posée sur le haut de la carte. */
+.br-slot{position:relative;border-radius:7px;border:1px dashed #3d4866;background:#0f1420;display:flex;align-items:center;justify-content:center;
+  text-align:center;font:600 .42rem/1.1 'JetBrains Mono',monospace;text-transform:uppercase;letter-spacing:.02em;color:var(--text-dim);padding:2px;overflow:visible}
+.br-slot.br-filled{padding:0;border:0;background:none}
+.br-slot-tag{position:absolute;top:-7px;left:50%;transform:translateX(-50%);z-index:3;white-space:nowrap;
+  font:700 .4rem/1 'JetBrains Mono',monospace;letter-spacing:.03em;text-transform:uppercase;color:#d4d6e0;
+  background:var(--bg);border:1px solid #3a4360;border-radius:4px;padding:2px 3px;pointer-events:none}
+.br-zcard{position:absolute;inset:0;border-radius:7px;overflow:hidden;background:linear-gradient(160deg,var(--panel-2),var(--panel));border:1px solid var(--line)}
 .br-zcard.br-back{display:flex;background:linear-gradient(160deg,#7a2a2f,#3c1417);align-items:center;justify-content:center}
 .br-zcard.br-back::after{content:"FaB";font:700 .5rem/1 'JetBrains Mono',monospace;color:#e9c07a99}
 .br-zcard.br-grave{filter:grayscale(.35) brightness(.85)}
-.br-badge{position:absolute;bottom:-4px;right:-4px;font:700 .52rem/1 'JetBrains Mono',monospace;color:#fff;background:#111a;border:1px solid var(--line);border-radius:6px;padding:1px 4px;z-index:2}
-/* Compteur de jeu sur une pièce d'équipement (charges de Tunic 1/2/3, -1
-   counters, jetons de vapeur…), capté par tour (cf. applyEquipCounters).
-   Caché tant que vide ; positif = or (charges), négatif = rouge (counters). */
-.br-counter{display:none;position:absolute;top:2px;right:2px;z-index:3;min-width:14px;box-sizing:border-box;text-align:center;font:800 .56rem/1.15 'JetBrains Mono',monospace;color:#1a1710;background:#e9c07a;border:1px solid #00000055;border-radius:5px;padding:1px 3px;box-shadow:0 1px 2px #0009}
+.br-deck{position:relative;border-radius:7px;border:1px solid #5b1e22;background:linear-gradient(160deg,#7a2a2f,#3c1417);box-shadow:inset 0 0 0 2px rgba(255,255,255,.06)}
+/* Emplacement « soul » (Boltyn, Breaker of Dawn…) : liseré doré + glyphe d'aile
+   quand il est vide. Présent seulement pour les héros à soul (cf. usesSoul). */
+.br-slot.p-soul{border-color:#8a6d1e;background:linear-gradient(160deg,#2a2410,#15130a)}
+.br-slot.p-soul:not(.br-filled){font-size:0}
+.br-slot.p-soul:not(.br-filled)::before{content:"\2727";font-size:1rem;line-height:1;color:#e9c07a99}
+.br-badge{position:absolute;bottom:-4px;right:-4px;font:700 .5rem/1 'JetBrains Mono',monospace;color:#fff;background:#111c;border:1px solid var(--line);border-radius:6px;padding:1px 4px;z-index:2}
+/* Zone cliquable (cimetière/banni/pitch/arsenal) : curseur main + léger halo. */
+.br-slot.br-clickable{cursor:pointer}
+.br-slot.br-clickable:hover{outline:2px solid var(--accent,#82b4dd);outline-offset:2px;border-radius:7px}
+/* Compteurs captés par tour sur un équipement (cf. applyEquipCounters) : charges
+   (or, haut-droite) et compteurs de blocage « -1 » (rouge, bas-droite). */
+.br-counter{display:none;position:absolute;top:2px;right:2px;z-index:3;min-width:14px;box-sizing:border-box;text-align:center;font:800 .52rem/1.15 'JetBrains Mono',monospace;color:#1a1710;background:#e9c07a;border:1px solid #00000055;border-radius:5px;padding:1px 3px;box-shadow:0 1px 2px #0009}
 .br-counter.br-counter--on{display:block}
 .br-counter.br-counter--neg{color:#fff;background:#c2413b;border-color:#00000066}
-/* 2e badge : compteurs de BLOCAGE « -1 » (battleworn) — en BAS à droite pour ne
-   jamais recouvrir les charges (Tunic…), qui gardent le coin haut-droit. */
 .br-counter.br-counter-def{top:auto;bottom:2px}
 .br-bump{animation:brBump .45s ease}
-@keyframes brBump{0%{transform:scale(1)}35%{transform:scale(1.18);box-shadow:0 0 10px #0006}100%{transform:scale(1)}}
-/* Bande centrale : PV (côté gauche) + piste de combat, entre les deux camps. */
-.br-mid{position:relative;display:flex;flex-direction:row;justify-content:center;align-items:stretch;gap:12px}
-.br-turnchip{position:absolute;top:-4px;left:50%;transform:translateX(-50%);z-index:4;
-  font:700 .56rem/1 'JetBrains Mono',monospace;color:#141414;background:var(--green);
-  border-radius:6px;padding:3px 9px;white-space:nowrap}
-.br-lane{position:relative;flex:1 1 auto;min-width:0;min-height:120px;display:flex;flex-direction:column;
-  align-items:center;justify-content:center;gap:6px;padding:10px 10px;overflow:hidden;
-  background:radial-gradient(80% 120% at 50% 50%,rgba(255,255,255,.04),transparent 72%)}
-/* PV : petit tableau de score sur le CÔTÉ de la piste de combat (plus sur le
-   héros). Adversaire en haut, toi en bas → les deux PV encadrent le centre,
-   au même repère sur PC comme sur mobile. Dans les coins → n'empiète pas sur
-   l'échange (attaque/défense) qui reste centré. */
-.br-lifeside{flex:0 0 auto;display:flex;flex-direction:column;justify-content:space-between;gap:8px}
-.br-life{display:flex;flex-direction:column;align-items:center;gap:0;border-radius:9px;padding:4px 9px;
-  background:rgba(12,16,26,.8);border:1px solid var(--line)}
-.br-life-who{font:600 .5rem/1.3 'JetBrains Mono',monospace;letter-spacing:.03em;text-transform:uppercase;
-  max-width:74px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.br-life-n{font:800 1.4rem/1.15 'JetBrains Mono',monospace;transition:transform .2s}
-.br-life.br-opp{border-color:#8b6bff66} .br-life.br-opp .br-life-who{color:var(--violet)}
-.br-life.br-me{border-color:rgba(201,162,39,.5)} .br-life.br-me .br-life-who{color:var(--accent,var(--gold))}
-.br-life-n.br-hit{animation:brHit .55s ease}
-@keyframes brHit{0%{transform:scale(1)}30%{transform:scale(1.3);color:var(--red)}100%{transform:scale(1)}}
-/* Compteur de vie + tokens de son propriétaire, groupés sur une ligne : les
-   permanents qui restent en jeu s'affichent EN LIGNE À DROITE du compteur de
-   vie (adversaire en haut, toi en bas — miroir des PV). */
-.br-liferow{display:flex;flex-direction:row;align-items:center;gap:8px;min-width:0}
-.br-tokrow{display:flex;flex-direction:row;flex-wrap:wrap;gap:4px;align-items:center;max-width:230px}
-/* PLEIN ÉCRAN (mobile ET desktop) : là, la HAUTEUR pilote l'échelle de fitBoard,
-   qui n'est recalculée qu'au montage et au resize. Une pile de permanents un peu
-   fournie faisait donc grandir la bande APRÈS le calage et débordait de l'écran.
-   Les deux blocs se partagent strictement la hauteur de la bande (celle de la
-   piste, figée par stabilizeStage) et les tokens en trop défilent à l'intérieur :
-   la colonne PV ne peut plus agrandir le plateau. */
-#boardReplay.br-fs .br-lifeside>.br-liferow{flex:1 1 0;min-height:0}
-#boardReplay.br-fs .br-tokrow{min-height:0;align-self:stretch;overflow-y:auto;overflow-x:hidden;
-  align-content:flex-start;overscroll-behavior:contain;scrollbar-width:none}
-.br-tok{position:relative;width:40px;aspect-ratio:5/7;flex:0 0 auto;border-radius:7px;overflow:hidden;
-  border:1px solid var(--line);background:linear-gradient(160deg,var(--panel-2),var(--panel))}
+@keyframes brBump{0%{transform:scale(1)}35%{transform:scale(1.15)}100%{transform:scale(1)}}
+
+/* ---------- Permanents / jetons (rangée côté combat) ---------- */
+.br-perm{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:100%;min-width:0}
+.br-zl{font:600 .46rem/1 'JetBrains Mono',monospace;letter-spacing:.06em;text-transform:uppercase;color:var(--text-dim);white-space:nowrap}
+.br-perm .br-zl{display:none}
+.br-tokrow{display:flex;gap:5px;align-items:center;min-width:0;max-width:100%;overflow-x:auto;overflow-y:visible;scrollbar-width:none;padding:5px 5px 5px 0}
+.br-tok{position:relative;border-radius:7px;overflow:visible;border:1px solid var(--line);background:linear-gradient(160deg,var(--panel-2),var(--panel))}
+.br-tok .br-art{border-radius:6px;overflow:hidden}
 .br-tok.br-opp{border-color:#8b6bff66} .br-tok.br-me{border-color:rgba(201,162,39,.5)}
-.br-tok.br-opp .br-art{background-image:radial-gradient(120% 90% at 30% 10%,#2d2a4d,#15142a)}
-.br-tok.br-me .br-art{background-image:radial-gradient(120% 90% at 30% 10%,#4a3a1e,#1a1710)}
-.br-tok .br-nm{position:absolute;left:0;right:0;bottom:0;z-index:2;font-size:.44rem;line-height:1.03;
-  padding:8px 2px 2px;color:#e9e6da;text-align:center;text-shadow:0 1px 2px #000;
-  background:linear-gradient(to top,rgba(0,0,0,.92),transparent);
-  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-/* Badge « ×N » d'un token groupé : à l'intérieur de la tuile (elle a overflow:hidden),
-   coin haut-droit pour ne pas chevaucher le nom affiché en bas. */
-.br-tok .br-badge{top:2px;right:2px;bottom:auto;left:auto;font-size:.5rem;padding:1px 4px;background:rgba(10,10,14,.85)}
-.br-phase{font-size:.6rem;letter-spacing:.14em;text-transform:uppercase;color:var(--text-faint);font-weight:700;margin-bottom:4px}
+.br-tok .br-badge{bottom:-4px;right:-4px}
+
+/* ---------- Bande centrale : le combat (ou la carte jouée / la bannière) ---------- */
+.br-mid{position:relative;display:flex;justify-content:center;align-items:stretch}
+.br-lane{position:relative;flex:1 1 auto;min-width:0;min-height:110px;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:6px;padding:8px 4px;overflow:hidden;
+  background:radial-gradient(70% 100% at 50% 50%,rgba(255,255,255,.035),transparent 72%)}
 .br-banner{text-align:center}
 .br-big{font-size:1rem;font-weight:700;font-family:'Cinzel',serif;letter-spacing:.02em}
 .br-banner.br-me .br-big{color:var(--accent,var(--gold))} .br-banner.br-opp .br-big{color:var(--violet)}
-/* Étape terminale (victoire/abandon) : mise en avant nette pour que la fin de
-   partie — souvent hors combat (arcane, effet…) — soit toujours lisible. */
-.br-banner.br-end{padding:10px 12px;border:1px solid var(--accent,var(--gold));border-radius:10px;background:linear-gradient(160deg,rgba(201,162,39,.14),rgba(201,162,39,.04))}
+/* Étape terminale (victoire/abandon) : mise en avant nette. */
+.br-banner.br-end{padding:10px 12px;border:1px solid var(--accent,var(--gold));border-radius:10px;background:linear-gradient(160deg,rgba(201,162,39,.14),rgba(201,162,39,.04));max-width:min(92vw,420px);margin-inline:auto}
 .br-banner.br-end .br-big{font-size:1.15rem}
-/* Étape terminale : la carte de fin prend TOUTE la bande centrale (les 2 compteurs
-   de PV latéraux sont masqués — leurs valeurs finales sont déjà dans le sous-titre),
-   donc centrée et exploitant l'espace à gauche au lieu d'étirer le plateau à droite
-   sur mobile (le sous-titre long ne peut plus élargir .br-mid au-delà de l'étape 0
-   sur laquelle fitBoard a calé l'échelle). Largeur bornée en plus, par sécurité. */
-.br-mid--end .br-lifeside{display:none}
-.br-banner.br-end{max-width:min(92vw,360px);margin-inline:auto}
 .br-banner.br-end .br-big,.br-banner.br-end .br-sub{max-width:100%;overflow-wrap:anywhere}
 /* Transformation de héros (Arakni change de forme en cours de partie). */
 .br-banner.br-transform{padding:8px 12px;border:1px solid rgba(139,107,255,.45);border-radius:10px;background:linear-gradient(160deg,rgba(139,107,255,.16),rgba(139,107,255,.04))}
@@ -1423,87 +1362,143 @@ footer a{color:var(--text-dim)}
 .br-banner.br-intimidate .br-big{color:#c9a227;font-size:1rem}
 .br-banner.br-intimidate .br-sub{color:var(--text)}
 /* Largeur bornée + retour à la ligne : un sous-titre à noms longs (miroir) ne
-   doit pas s'étaler sur une seule ligne — sinon il gonfle la largeur mesurée du
-   plateau (stabilizeStage) et pousse tout vers la droite. */
-.br-sub{font-size:.76rem;color:var(--text-dim);margin-top:3px;
-  max-width:min(90vw,340px);margin-inline:auto;overflow-wrap:anywhere}
-.br-duel{display:flex;align-items:center;justify-content:center;gap:10px;width:100%}
-.br-side{display:flex;flex-direction:column;align-items:center;gap:5px}
-.br-duel-who{font-size:.56rem;letter-spacing:.1em;text-transform:uppercase;color:var(--text-faint);font-weight:700}
-.br-cardrow{display:flex;gap:5px;justify-content:center;flex-wrap:wrap;max-width:214px}
-.br-noblock{font:.62rem 'Inter',sans-serif;color:var(--red);font-weight:600}
-.br-pcard{width:56px;aspect-ratio:5/7;border-radius:6px;overflow:hidden;border:1px solid var(--line);position:relative;background:linear-gradient(160deg,var(--panel-2),var(--panel));animation:brPop .3s ease}
-.br-pcard.br-inhand{width:54px}
+   doit pas élargir la bande (stabilizeStage mesure toutes les étapes). */
+.br-sub{font-size:.76rem;color:var(--text-dim);margin-top:3px;max-width:min(90vw,380px);margin-inline:auto;overflow-wrap:anywhere}
+/* Cartes de la bande : carrées, taille --pc selon le rôle. */
+.br-pcard{--pc:46px;position:relative;width:var(--pc);height:var(--pc);flex:0 0 auto;border-radius:7px;overflow:hidden;border:1px solid var(--line);
+  background:linear-gradient(160deg,var(--panel-2),var(--panel));animation:brPop .3s ease}
 @keyframes brPop{from{transform:translateY(6px) scale(.94);opacity:0}to{transform:none;opacity:1}}
-.br-pcard.br-me .br-art{background-image:radial-gradient(120% 90% at 30% 10%,#4a3a1e,#1a1710)}
-.br-pcard.br-opp .br-art{background-image:radial-gradient(120% 90% at 30% 10%,#2d2a4d,#15142a)}
-.br-pcard .br-nm{position:absolute;left:0;right:0;bottom:0;z-index:2;font-size:.5rem;line-height:1.05;padding:9px 3px 3px;color:#e9e6da;text-align:center;background:linear-gradient(to top,rgba(0,0,0,.94),rgba(0,0,0,.45) 60%,transparent);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-shadow:0 1px 2px #000}
-.br-pitch-pill{display:inline-flex;align-items:center;gap:4px;font:.62rem 'JetBrains Mono',monospace;color:#82b4dd;background:#16273655;border:1px solid #2c4a6366;border-radius:999px;padding:1px 7px;margin-top:2px;
-  max-width:200px;white-space:normal;overflow-wrap:anywhere;word-break:break-word;text-align:center;border-radius:12px}   /* plafond ABSOLU (indépendant du conteneur) → la liste des cartes pitchées s'enroule et n'élargit jamais le plateau */
-/* Défausse provoquée par la carte (ex. Golden Tipple) : même gabarit que le pitch, teinte « défausse » (gris/rouge sourd). */
-.br-discard-pill{display:inline-flex;align-items:center;gap:4px;font:.62rem 'JetBrains Mono',monospace;color:#d79a9a;background:#2a171755;border:1px solid #63393966;padding:1px 7px;margin-top:2px;
-  max-width:200px;white-space:normal;overflow-wrap:anywhere;word-break:break-word;text-align:center;border-radius:12px}
-/* Carte révélée par l'effet de la carte (ex. Ravenous Rabble révèle le dessus du deck) :
-   même gabarit que le pitch/la défausse, teinte « œil » (violet froid). */
-.br-reveal-pill{display:inline-flex;align-items:center;gap:4px;font:.62rem 'JetBrains Mono',monospace;color:#b8a6e8;background:#1f193355;border:1px solid #4a3d7066;padding:1px 7px;margin-top:2px;
-  max-width:200px;white-space:normal;overflow-wrap:anywhere;word-break:break-word;text-align:center;border-radius:12px}
-/* Prévention d'arcane : dégâts menacés (buffs compris) réduits par un pitch adverse. */
-.br-arc-prevent{margin-top:5px;font:.62rem 'JetBrains Mono',monospace;color:#c9a227;background:#3a2f0f55;border:1px solid #7a642855;border-radius:12px;padding:2px 8px;
-  max-width:220px;white-space:normal;overflow-wrap:anywhere;word-break:break-word;text-align:center}
-.br-arrow{color:var(--text-faint);font-size:1.2rem}
-.br-verdict{margin-top:11px;font:700 .8rem 'JetBrains Mono',monospace;padding:5px 12px;border-radius:999px}
+.br-pcard.br-lg{--pc:100px;border-width:2px}
+.br-pcard.br-lg.br-me,.br-pcard.br-atkcard.br-me{border-color:var(--accent,var(--gold));box-shadow:0 0 0 3px rgba(var(--accent-rgb),.18)}
+.br-pcard.br-lg.br-opp,.br-pcard.br-atkcard.br-opp{border-color:var(--violet);box-shadow:0 0 0 3px rgba(139,107,255,.22)}
+.br-pcard.br-atkcard{--pc:76px;border-width:2px}
+.br-pumps .br-pcard{--pc:28px}
+/* Combat : [attaque + renforts] [score + verdict] [défense]. */
+.br-duel{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:8px;width:100%}
+.br-side{display:flex;flex-direction:column;align-items:center;gap:5px;min-width:0}
+.br-duel-who{font:700 .48rem/1 'JetBrains Mono',monospace;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.br-duel-who.br-opp{color:#b9a6ff} .br-duel-who.br-me{color:#d9b84a}
+.br-atkrow{display:flex;align-items:flex-end;gap:6px}
+.br-pumps{display:flex;flex-direction:column;align-items:center;gap:3px}
+.br-pumps-lbl,.br-tag{font:700 .42rem/1 'JetBrains Mono',monospace;text-transform:uppercase;letter-spacing:.04em;color:var(--text-dim);white-space:nowrap}
+.br-tag{color:var(--accent,var(--gold))}
+.br-cardrow{display:flex;gap:5px;justify-content:center;flex-wrap:wrap;max-width:100%}
+.br-tagged{display:flex;flex-direction:column;align-items:center;gap:3px}
+.br-noblock{font:600 .62rem 'Inter',sans-serif;color:var(--red)}
+.br-score{display:flex;flex-direction:column;align-items:center;gap:6px}
+.br-nums{display:flex;align-items:center;gap:6px}
+.br-num{display:flex;align-items:center;gap:3px;font:800 1.9rem/1 'Inter',sans-serif;color:var(--text)}
+.br-num .br-ico{width:.5em;height:.5em}
+.br-num.br-opp .br-ico{color:var(--violet)} .br-num.br-me .br-ico{color:var(--accent,var(--gold))}
+.br-vs{font:600 .56rem 'Inter',sans-serif;color:var(--text-dim)}
+.br-ico,.br-tool svg,.br-flag svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.br-tool svg.br-ico-fill{fill:currentColor;stroke:none}
+.br-verdict{font:700 .64rem 'JetBrains Mono',monospace;padding:4px 10px;border-radius:999px;white-space:nowrap}
 .br-verdict.br-blocked{color:var(--green);background:#4fb87a1a;border:1px solid #4fb87a44}
 .br-verdict.br-through{color:var(--red);background:#e0555a1a;border:1px solid #e0555a55}
+.br-verdict.br-interrupted{color:var(--text-dim);background:#ffffff0a;border:1px solid var(--line-2)}
 .br-verdict.br-heal{color:#4fb87a;background:#4fb87a1a;border:1px solid #4fb87a44}
-/* Puissance d'attaque EFFECTIVE (buffs compris) : pastille rouge « ⚔N » en
-   coin de la carte d'attaque. + mots-clés (go again, dominate…) sous la carte. */
-.br-pw{position:absolute;top:-7px;left:-7px;z-index:3;min-width:22px;height:22px;padding:0 5px;
-  display:flex;align-items:center;justify-content:center;border-radius:11px;
-  font:800 .74rem/1 'JetBrains Mono',monospace;color:#fff;
-  background:linear-gradient(160deg,#e0555a,#8a1418);border:1px solid #ffffff40;box-shadow:0 2px 7px #0008}
-.br-pw::before{content:'⚔\FE0E';margin-right:2px;font-size:.64rem;opacity:.9}
-/* Renforts (pumps/réactions joués sur l'attaque, ex. Lightning Press) : petites
-   cartes sous l'attaquant, avec une étiquette « + renfort ». */
-.br-pumps{display:flex;flex-direction:column;align-items:center;gap:2px;margin-top:6px}
-.br-pumps-lbl{font:700 .5rem/1 'JetBrains Mono',monospace;text-transform:uppercase;letter-spacing:.05em;color:var(--text-faint)}
-.br-pumps .br-cardrow{max-width:150px}
-/* Réactions/instants du défenseur (sigils, etc.) : petites cartes sous la défense,
-   étiquette « ↩ réactions » → distinctes des vrais bloqueurs (pas de valeur de défense). */
-.br-reacts{display:flex;flex-direction:column;align-items:center;gap:2px;margin-top:6px}
-.br-reacts-lbl{font:700 .5rem/1 'JetBrains Mono',monospace;text-transform:uppercase;letter-spacing:.05em;color:var(--text-faint)}
-.br-reacts .br-cardrow{max-width:150px}
-.br-lane .br-reacts .br-pcard{width:44px;opacity:.9}
-/* Carte choisie par une capacité (ex. pouvoir d'Oscilio) annotée sur l'activation. */
+/* Puissance EFFECTIVE en pastille (cartes jouées hors combat). */
+.br-pw{position:absolute;top:2px;left:2px;z-index:3;min-width:20px;height:20px;padding:0 4px;display:flex;align-items:center;justify-content:center;border-radius:10px;
+  font:800 .7rem/1 'JetBrains Mono',monospace;color:#fff;background:linear-gradient(160deg,#e0555a,#8a1418);border:1px solid #ffffff40;box-shadow:0 2px 7px #0008}
+.br-kwline{display:flex;flex-wrap:wrap;gap:3px;justify-content:center;max-width:100%}
+.br-kw{font:700 .5rem/1 'JetBrains Mono',monospace;text-transform:uppercase;letter-spacing:.03em;color:var(--gold,#e9c07a);
+  background:rgba(201,162,39,.14);border:1px solid rgba(201,162,39,.38);border-radius:5px;padding:2px 5px;white-space:nowrap}
+/* Carte jouée hors combat : la carte en grand + pastilles (pitch, défausse…). */
+.br-playone{display:flex;flex-direction:column;align-items:center;gap:7px;max-width:100%;min-width:0;align-self:stretch}
+.br-pitch-pill,.br-discard-pill,.br-reveal-pill,.br-arc-prevent{display:inline-flex;align-items:center;gap:4px;font:.6rem 'JetBrains Mono',monospace;padding:1px 8px;border-radius:12px;
+  max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:break-word;text-align:center}
+.br-pitch-pill{color:#82b4dd;background:#16273655;border:1px solid #2c4a6366}
+.br-discard-pill{color:#d79a9a;background:#2a171755;border:1px solid #63393966}
+.br-reveal-pill{color:#b8a6e8;background:#1f193355;border:1px solid #4a3d7066}
+.br-arc-prevent{color:#c9a227;background:#3a2f0f55;border:1px solid #7a642855}
 .br-chosen{font-size:.62rem;color:var(--violet,#8b6bff);letter-spacing:.04em;font-weight:700}
-.br-kwline{display:flex;flex-wrap:wrap;gap:3px;justify-content:center;margin-top:5px;max-width:130px}
-.br-kw{font:700 .52rem/1 'JetBrains Mono',monospace;text-transform:uppercase;letter-spacing:.03em;
-  color:var(--gold,#e9c07a);background:rgba(201,162,39,.14);border:1px solid rgba(201,162,39,.38);
-  border-radius:5px;padding:2px 5px;white-space:nowrap}
-/* Récap « une action » : juste la carte en grand, liseré = qui joue. */
-/* align-self:stretch → prend la largeur de la piste (qui est en align-items:center)
-   pour que la pastille pitch s'enroule DEDANS au lieu d'élargir la piste. */
-.br-playone{display:flex;flex-direction:column;align-items:center;gap:9px;max-width:100%;min-width:0;align-self:stretch}
-/* Cartes de la piste de combat (centre) — agrandies. */
-.br-lane .br-pcard{width:66px}
-/* Cartes de DÉFENSE (dans l'échange) plus petites → elles tiennent sur une
-   seule rangée à côté de l'attaque, au lieu de passer à la ligne et de gonfler
-   la hauteur de la bande. L'attaque, elle, reste grande. */
-.br-lane .br-cardrow .br-pcard{width:50px}
-.br-lane .br-pcard.br-lg{width:100px}
-.br-pcard.br-lg{width:92px;border-width:2px}
-.br-pcard.br-lg.br-me{border-color:var(--accent,var(--gold));box-shadow:0 0 0 3px rgba(var(--accent-rgb),.18)}
-.br-pcard.br-lg.br-opp{border-color:var(--violet);box-shadow:0 0 0 3px rgba(139,107,255,.22)}
-.br-react{font-size:.66rem;color:var(--text-dim);letter-spacing:.05em;text-transform:uppercase;font-weight:600}
-.br-act{font-size:.66rem;color:#f0b429;letter-spacing:.05em;text-transform:uppercase;font-weight:700}
-/* Aperçu grande carte au survol d'une tuile (desktop) */
+.br-react{font-size:.62rem;color:var(--text-dim);letter-spacing:.05em;text-transform:uppercase;font-weight:600}
+.br-act{font-size:.62rem;color:#f0b429;letter-spacing:.05em;text-transform:uppercase;font-weight:700}
+
+/* ---------- Ma main ---------- */
+.br-handrow{display:flex;align-items:center;justify-content:center;gap:8px;min-height:calc(var(--t) + 6px)}
+.br-handrow .br-zl{display:none}
+.br-hand{display:flex;gap:6px;align-items:center;min-width:0;overflow-x:auto;scrollbar-width:none;padding:2px}
+.br-hand .br-pcard{--pc:var(--t)}
+.br-handempty{font:.6rem 'JetBrains Mono',monospace;color:var(--text-dim)}
+.br-back{width:var(--t);height:var(--t);flex:0 0 auto;border-radius:7px;border:1px solid #5b1e22;background:linear-gradient(160deg,#7a2a2f,#3c1417);position:relative;box-shadow:inset 0 0 0 2px #0000002e}
+.br-back::after{content:"FaB";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:700 .5rem/1 'JetBrains Mono',monospace;color:#e9c07a99;letter-spacing:.05em}
+
+/* ---------- Colonne « Partie » : PV, chaîne du tour ---------- */
+.br-pl{display:flex;flex-direction:row;align-items:baseline;flex-wrap:wrap;column-gap:10px;row-gap:0;
+  border:1px solid var(--line);border-radius:10px;padding:4px 10px;background:rgba(12,16,26,.72)}
+.br-pl.br-opp{border-color:rgba(139,107,255,.4)} .br-pl.br-me{border-color:rgba(201,162,39,.4)}
+.br-pl.br-pl-active.br-opp{background:rgba(139,107,255,.08);border-color:rgba(139,107,255,.7)}
+.br-pl.br-pl-active.br-me{background:rgba(201,162,39,.07);border-color:rgba(201,162,39,.7)}
+.br-pl-top{display:flex;align-items:baseline;gap:8px}
+.br-pl-name{font:700 .82rem 'Inter',sans-serif}
+.br-pl.br-opp .br-pl-name{color:#b9a6ff} .br-pl.br-me .br-pl-name{color:#d9b84a}
+.br-pl-you{font-weight:500;color:var(--text-dim)}
+.br-pl-tag{font:700 .46rem/1 'JetBrains Mono',monospace;text-transform:uppercase;letter-spacing:.06em;color:#0a0d13;border-radius:4px;padding:2px 5px}
+.br-pl-tag:empty{display:none}
+.br-pl.br-opp .br-pl-tag{background:var(--violet)} .br-pl.br-me .br-pl-tag{background:var(--accent,var(--gold))}
+.br-pl-full{display:none;font:.6rem 'Inter',sans-serif;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.br-pl-life{display:flex;align-items:baseline;gap:6px}
+.br-life-n{font:800 1.35rem/1.1 'Inter',sans-serif;color:var(--text);display:inline-block;transition:transform .2s}
+.br-life-n.br-hit{animation:brHit .55s ease}
+@keyframes brHit{0%{transform:scale(1)}30%{transform:scale(1.3);color:var(--red)}100%{transform:scale(1)}}
+.br-pl-delta{font:700 .7rem 'Inter',sans-serif}
+.br-pl-delta.br-neg{color:#f08a8e} .br-pl-delta.br-pos{color:#7fd4a1}
+.br-pl-meta{font:500 .56rem 'JetBrains Mono',monospace;color:var(--text-dim);margin-left:auto}
+.br-chain{display:flex;flex-direction:column;gap:6px;min-width:0}
+.br-chain-h{display:none;font:700 .5rem/1 'JetBrains Mono',monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--text-dim)}
+.br-chain-list{display:flex;flex-direction:row;flex-wrap:wrap;justify-content:center;gap:5px}
+.br-link{display:flex;align-items:center;gap:6px;border:1px solid var(--line-2);border-radius:999px;padding:3px 9px;min-width:0;max-width:100%}
+.br-link.br-link-cur{border-color:var(--accent,var(--gold));background:rgba(201,162,39,.08)}
+.br-link-n{font:700 .58rem 'JetBrains Mono',monospace;color:var(--text-dim)}
+.br-link.br-link-cur .br-link-n{color:var(--accent,var(--gold))}
+.br-link-b{display:flex;flex-direction:row;gap:5px;flex:1 1 auto;min-width:0;overflow:hidden;align-items:baseline}
+.br-link-t{font:600 .62rem 'Inter',sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.br-link-r{font:600 .6rem 'Inter',sans-serif;white-space:nowrap}
+.br-link-r.br-through{color:#f08a8e} .br-link-r.br-blocked{color:#7fd4a1} .br-link-r.br-interrupted{color:var(--text-dim)}
+.br-chain-empty{display:none;font:.6rem 'Inter',sans-serif;color:var(--text-dim)}
+
+/* ---------- Barre de lecture : boutons + tours + curseur ---------- */
+.br-player{display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px;border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:8px 10px}
+.br-toolbar{display:flex;gap:6px}
+.br-tool{width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel-2);color:var(--text);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;transition:.15s}
+.br-tool svg{width:18px;height:18px}
+.br-tool:hover{border-color:var(--accent-dim,var(--gold-dim))}
+.br-tool:disabled{opacity:.35;cursor:default}
+.br-tool:focus-visible{outline:2px solid var(--accent,var(--gold));outline-offset:2px}
+.br-tool.br-play{color:#141414;background:var(--accent,var(--gold));border-color:var(--accent,var(--gold))}
+/* Piste : sur mobile en pleine largeur au-dessus des boutons. */
+.br-track{position:relative;order:-1;flex:1 1 100%;min-width:0;height:44px}
+.br-segs,.br-marks{position:absolute;left:9px;right:9px}
+.br-segs{top:22px;height:9px}
+.br-seg{position:absolute;top:0;bottom:0;border-radius:3px;box-shadow:inset 0 0 0 1px var(--panel)}
+.br-seg.br-opp{background:rgba(139,107,255,.22)} .br-seg.br-me{background:rgba(var(--accent-rgb),.2)}
+.br-seg.br-opp.br-seg-past{background:var(--violet)} .br-seg.br-me.br-seg-past{background:var(--accent,var(--gold))}
+.br-seg-l{position:absolute;bottom:100%;left:2px;right:0;margin-bottom:4px;font:700 .5rem/1 'JetBrains Mono',monospace;white-space:nowrap;overflow:hidden;text-overflow:clip}
+.br-seg.br-opp .br-seg-l{color:#b9a6ff} .br-seg.br-me .br-seg-l{color:#d9b84a}
+.br-seg.br-seg-cur .br-seg-l{text-decoration:underline;text-underline-offset:2px}
+.br-marks{top:14px;height:0;pointer-events:none}
+.br-mark{position:absolute;top:0;width:7px;height:7px;margin-left:-3.5px;border-radius:50%;box-shadow:0 0 0 2px var(--panel)}
+.br-mark.br-mark-me{background:var(--red)} .br-mark.br-mark-opp{background:var(--green)}
+.br-flag{position:absolute;right:-6px;top:-16px;color:var(--text-dim);display:flex}
+.br-flag svg{width:12px;height:12px}
+#boardReplay input[type=range]{-webkit-appearance:none;appearance:none;position:absolute;left:0;right:0;top:15px;width:100%;margin:0;height:24px;background:transparent;cursor:pointer;z-index:2}
+#boardReplay input[type=range]::-webkit-slider-runnable-track{height:24px;background:transparent}
+#boardReplay input[type=range]::-moz-range-track{height:24px;background:transparent}
+#boardReplay input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;margin-top:3px;border-radius:50%;background:var(--text);border:3px solid var(--panel);box-shadow:0 0 0 2px var(--accent,var(--gold))}
+#boardReplay input[type=range]::-moz-range-thumb{width:12px;height:12px;border-radius:50%;background:var(--text);border:3px solid var(--panel);box-shadow:0 0 0 2px var(--accent,var(--gold))}
+#boardReplay input[type=range]:focus-visible{outline:2px solid var(--accent,var(--gold));outline-offset:2px;border-radius:4px}
+.br-info{display:flex;flex-direction:column;align-items:flex-end;gap:1px;min-width:0;flex:1 1 auto}
+.br-info-turn{font:600 .7rem 'Inter',sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.br-info-step{font:500 .58rem 'JetBrains Mono',monospace;color:var(--text-dim)}
+.br-info-step b{color:var(--text)}
+.br-kbd{display:none}
+
+/* ---------- Aperçu au survol (carte ENTIÈRE) et zoom de zone ---------- */
 .br-preview{position:fixed;width:224px;height:313px;border-radius:14px;background-size:contain;background-repeat:no-repeat;background-position:center;background-color:#0c0f17;
   border:1px solid var(--line-2);box-shadow:0 10px 34px rgba(0,0,0,.7);opacity:0;pointer-events:none;z-index:2300;transition:opacity .1s}
 .br-preview.show{opacity:1}
-/* Zone cliquable (cimetière/banni/pitch/arsenal) : curseur main + léger halo. */
-.br-slot.br-clickable{cursor:pointer}
-.br-slot.br-clickable:hover{outline:2px solid var(--accent,#82b4dd);outline-offset:1px}
-/* Overlay « contenu d'une zone » : liste TOUTES les cartes de la zone à l'étape
-   courante. Dans le conteneur (position:absolute) → OK en plein écran natif. */
 .br-zoom{position:absolute;inset:0;z-index:2200;display:flex;align-items:center;justify-content:center;background:rgba(6,8,14,.82);padding:16px}
 .br-zoom[hidden]{display:none}
 .br-zoom-panel{background:var(--panel,#0f1420);border:1px solid var(--line-2,#33405e);border-radius:12px;box-shadow:0 18px 50px rgba(0,0,0,.7);max-width:min(680px,94%);max-height:88%;display:flex;flex-direction:column;overflow:hidden}
@@ -1512,180 +1507,60 @@ footer a{color:var(--text-dim)}
 .br-zoom-close{margin-left:auto;cursor:pointer;background:transparent;border:1px solid var(--line-2,#33405e);border-radius:6px;color:var(--text-dim,#cdd2e0);font-size:.9rem;line-height:1;padding:3px 8px}
 .br-zoom-close:hover{background:#ffffff14}
 .br-zoom-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:10px;padding:14px;overflow-y:auto}
-.br-zoom-grid .br-zcard{width:100%;aspect-ratio:5/7;height:auto}
-.br-timeline{margin-top:14px}
-.br-tl-top{display:flex;align-items:center;gap:8px;margin-bottom:7px}
-.br-tl-lbl{font:.72rem 'JetBrains Mono',monospace;color:var(--text-dim)}
-.br-info{margin-left:auto;font:.72rem 'JetBrains Mono',monospace;color:var(--text-dim)}
-.br-info b{color:var(--text)}
-#boardReplay input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:24px;background:transparent;cursor:pointer}
-#boardReplay input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(90deg,var(--accent,var(--gold)) var(--pct,0%),var(--line) var(--pct,0%))}
-#boardReplay input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:var(--line)}
-#boardReplay input[type=range]::-moz-range-progress{height:6px;border-radius:3px;background:var(--accent,var(--gold))}
-#boardReplay input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;margin-top:-6px;border-radius:50%;background:var(--accent,var(--gold));border:2px solid var(--bg);box-shadow:0 0 0 1px var(--accent,var(--gold))}
-#boardReplay input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:var(--accent,var(--gold));border:2px solid var(--bg)}
-#boardReplay input[type=range]:focus-visible{outline:2px solid var(--accent,var(--gold));outline-offset:3px;border-radius:4px}
-.br-ticks{display:flex;justify-content:space-between;font:.58rem 'JetBrains Mono',monospace;color:var(--text-faint);margin-top:1px;padding:0 2px}
+.br-zoom-grid .br-zcard{position:relative;inset:auto;width:100%;aspect-ratio:5/7;height:auto}
+.br-zoom-grid .br-badge{bottom:4px;right:4px}
 
-/* ---- Desktop : le tapis miroir sort de la colonne 720 px et occupe l'écran,
-   centré et agrandi. Rails à l'horizontale (on a la largeur), cartes plus
-   grandes. Le combat reste au centre entre les deux camps. Le reste
-   (Déroulé/Stats) garde sa colonne lisible. */
+/* ---- PC : plateau [tapis | colonne Partie] + barre de lecture en dessous,
+   alignés sur les onglets. Cartes de 56px. ---- */
 @media (min-width: 900px) {
-  #boardReplay{width:min(94vw,1280px);margin-inline:calc(50% - min(47vw,640px))}
-  /* Plateau + barre de lecture côte à côte, alignés sur les onglets :
-     [ table (remplit) | boutons ]. La table démarre au bord gauche des onglets,
-     les boutons se collent à son bord droit, l'ensemble atteint le bord droit. */
-  #boardReplay .br-wrap{display:grid;grid-template-columns:1fr auto;column-gap:12px;
-    align-items:start;grid-template-areas:"mat tools" "tl tl"}
-  #boardReplay .br-mat{grid-area:mat;max-width:none;margin:0;gap:10px;padding:16px 24px}
-  #boardReplay .br-timeline{grid-area:tl}
-  /* gap réduit + cluster agrandi = on rogne l'espace vide au centre du champ
-     pour de plus grandes cartes, sans toucher à la taille des cases (rails). */
-  #boardReplay .br-field{gap:14px;padding:12px 26px}
-  #boardReplay .br-rail{flex-direction:row;gap:9px}
-  #boardReplay .br-rail.br-left{display:flex;flex-direction:row}
-  #boardReplay .br-cluster{gap:10px}
-  /* Équipement en RANGÉE à côté du héros : on a la largeur, ça économise la
-     hauteur (les deux mains tiennent alors à l'écran sans scroller). */
-  #boardReplay .br-equip{display:flex;flex-direction:row;gap:6px;grid-template-columns:none;grid-auto-rows:auto}
-  #boardReplay .br-equip .br-gcard{width:74px}
-  #boardReplay .br-rail .br-slot,#boardReplay .br-rail .br-deck{width:72px}
-  #boardReplay .br-cluster>.br-gcard{width:92px}
-  #boardReplay .br-cluster>.br-gcard.br-hero{width:118px}
-  #boardReplay .br-wpns>.br-gcard{width:92px}
-  #boardReplay .br-lifetok{width:38px;height:38px;font-size:1rem;right:-11px;top:-11px}
-  #boardReplay .br-lab,#boardReplay .br-pcard .br-nm,#boardReplay .br-zcard .br-nm,
-  #boardReplay .br-tok .br-nm{font-size:.58rem;padding-top:10px}
-
-  /* Piste de combat centrale : cartes nettement plus grandes (c'est le focus). */
-  #boardReplay .br-mid{gap:16px}
-  /* Piste bornée + centrée → les PV restent collés à sa gauche (pas au bord). */
-  #boardReplay .br-lane{flex:0 0 auto;width:min(720px,100%);min-height:230px}
-  #boardReplay .br-lane .br-pcard{width:126px}
-  #boardReplay .br-lane .br-pcard.br-lg{width:194px}
-  #boardReplay .br-life-n{font-size:1.6rem}
-  #boardReplay .br-life-who{font-size:.56rem;max-width:120px}
-  /* Desktop : tokens en ligne à droite du compteur de vie (place dispo). */
-  #boardReplay .br-tokrow{gap:6px;max-width:300px}
-  /* La pastille « Tour N » est en surimpression au sommet de la bande
-     (.br-turnchip, top:-4px) : sur desktop les tokens adverses, en ligne à
-     droite du compteur, montaient jusque-là et passaient dessous. On décale
-     leur rangée sous la pastille. */
-  #boardReplay .br-liferow.br-opp .br-tokrow{padding-top:18px}
-  #boardReplay .br-tok{width:62px}
-  #boardReplay .br-playone{max-width:100%}
-  #boardReplay .br-pitch-pill,#boardReplay .br-discard-pill,#boardReplay .br-reveal-pill{max-width:100%;white-space:normal;text-align:center}
-  #boardReplay .br-big{font-size:1.5rem}
-  #boardReplay .br-sub{font-size:.95rem}
-  #boardReplay .br-cardrow{max-width:none}
-
-  /* Mains agrandies. */
-  /* Hauteur RÉSERVÉE = celle d'une carte en main (68px × 5/7 ≈ 95px) : la ligne
-     ne se réduit pas au texte « main vide » quand une main se vide → le plateau
-     ne saute plus verticalement d'une étape à l'autre. */
-  #boardReplay .br-hand{min-height:100px;gap:8px;padding:2px}
-  #boardReplay .br-hand .br-pcard{width:68px}
-  #boardReplay .br-hand .br-pcard.br-inhand{width:66px}
-  #boardReplay .br-hand .br-back{width:54px;height:auto;aspect-ratio:5/7}
-
-  /* Contrôles : rail vertical collé au bord droit de la table, collant en haut
-     pour rester accessibles quand on fait défiler le plateau. */
-  #boardReplay .br-toolbar{grid-area:tools;position:sticky;top:16px;align-self:start;
-    flex-direction:column;gap:8px;margin:0;padding:8px;border-radius:14px;
-    background:rgba(12,15,23,.85);border:1px solid var(--line-2);box-shadow:0 8px 28px rgba(0,0,0,.55)}
-  #boardReplay .br-toolbar .br-tool{width:46px;height:46px;font-size:1.15rem}
-  /* Bouton plein écran placé SOUS le rail des contrôles (le rail va jusqu'à ~230px)
-     pour ne plus recouvrir le 1er bouton (⏮). Centré sous le rail. En plein écran
-     la règle #boardReplay.br-fs .br-fsbtn (plus spécifique) le repasse fixe en
-     haut à droite de l'écran. */
-  #boardReplay:not(.br-fs) .br-fsbtn{top:242px;right:16px}
+  #boardReplay{--t:56px;width:min(94vw,1280px);margin-inline:calc(50% - min(47vw,640px))}
+  .br-wrap{display:grid;grid-template-columns:minmax(0,1fr) 232px;grid-template-areas:"mat side" "bar bar";gap:10px 12px}
+  .br-mat{display:flex;flex-direction:column;gap:8px;grid-area:mat;min-width:0;padding:12px;border:1px solid var(--line);border-radius:14px;
+    background:radial-gradient(150% 100% at 50% 42%,#16223b,#0a0e18 82%);box-shadow:inset 0 0 90px rgba(0,0,0,.5)}
+  .br-panel{display:flex;flex-direction:column;gap:10px;grid-area:side;min-width:0}
+  .br-player{grid-area:bar;flex-wrap:nowrap;gap:14px}
+  .br-field{gap:10px;padding:10px 12px}
+  .br-perm .br-zl{display:inline}
+  .br-zl,.br-slot{font-size:.5rem}
+  .br-slot-tag{font-size:.46rem;top:-8px}
+  .br-lab,.br-zcard .br-nm,.br-pcard .br-nm,.br-tok .br-nm{font-size:.5rem;padding-top:10px}
+  .br-lane{min-height:190px;padding:10px 8px}
+  .br-duel{gap:24px}
+  .br-pcard{--pc:92px}
+  .br-pcard.br-atkcard{--pc:120px}
+  .br-pumps .br-pcard{--pc:50px}
+  .br-pcard.br-lg{--pc:150px}
+  .br-num{font-size:3.2rem}
+  .br-vs{font-size:.7rem}
+  .br-verdict{font-size:.74rem;padding:5px 12px}
+  .br-duel-who{font-size:.54rem}
+  .br-big{font-size:1.45rem}
+  .br-sub{font-size:.9rem}
+  .br-handrow .br-zl{display:inline}
+  /* Colonne Partie : cartes empilées, chaîne verticale. */
+  .br-pl{flex-direction:column;align-items:stretch;padding:10px 14px;border-radius:12px;gap:1px}
+  .br-pl-top{justify-content:space-between}
+  .br-pl-name{font-size:.95rem}
+  .br-pl-full{display:block}
+  .br-life-n{font-size:2.8rem;line-height:1.05}
+  .br-pl-meta{margin-left:0}
+  .br-chain{flex:1 1 auto;min-height:0}
+  .br-chain-h{display:block}
+  .br-chain-list{flex-direction:column;flex-wrap:nowrap;justify-content:flex-start;overflow-y:auto;min-height:0}
+  .br-link{border-radius:10px;padding:7px 10px;gap:9px}
+  .br-link-b{flex-direction:column;gap:1px}
+  .br-link-t{font-size:.7rem}
+  .br-link-r{font-size:.64rem}
+  .br-chain-empty{display:block}
+  /* Barre : boutons | piste | libellé | plein écran. */
+  .br-track{order:0;flex:1 1 auto}
+  .br-info{flex:0 0 auto;max-width:280px}
+  .br-info-turn{font-size:.78rem}
+  .br-kbd{display:inline}
+  .br-seg-l{font-size:.56rem}
 }
-
-/* Mobile : contrôles de lecture (⏮ ‹ ▶ ›) déplacés SOUS le plateau + la timeline
-   → plus accessibles au pouce, et on occupe l'espace du bas. Le desktop garde
-   son rail latéral (grille ci-dessus, non affectée par 'order'). */
-@media (max-width:899px){
-  /* Le wrap épouse la largeur NATURELLE du tapis (max-content) : ainsi la
-     timeline et les boutons (centrés dans le wrap) partagent le même axe que
-     le plateau → boutons parfaitement centrés sous la table (et non décalés
-     parce que la barre serait plus étroite que le tapis). */
-  #boardReplay .br-wrap{display:flex;flex-direction:column;width:max-content;max-width:none;margin-inline:auto}
-  /* Le tapis prend sa largeur NATURELLE (le cadre du champ englobe l'arsenal au
-     lieu de le laisser déborder à droite) ; fitBoard met ensuite tout le plateau
-     à l'échelle pour tenir dans l'écran. */
-  #boardReplay .br-mat{width:max-content;max-width:none;margin-inline:auto}
-  #boardReplay .br-mat{order:1}
-  #boardReplay .br-timeline{order:2}
-  #boardReplay .br-toolbar{order:3;margin:12px 0 2px}
-  /* ---- Bande centrale : la largeur du tapis doit TOUJOURS être dictée par les
-     .br-field, JAMAIS par .br-mid. Le tapis est en width:max-content : dès qu'un
-     camp avait des tokens (affichés en ligne à droite du compteur), .br-mid
-     devenait la rangée la plus large (mesuré : 671px contre 429 pour les champs)
-     et élargissait le tapis, alors que fitBoard a verrouillé wrap.style.width sur
-     l'étape 0 (447px) → arsenal rogné / scroll horizontal.
-     contain:inline-size rend la largeur de .br-mid INDÉPENDANTE de son contenu :
-     elle est simplement étirée à la largeur du tapis, et la piste (flex) prend
-     tout ce qui reste. Mesuré à 390×844 : tapis 447, .br-mid 429, piste 321 —
-     CONSTANTS sur toutes les étapes et tous les nombres de tokens. */
-  #boardReplay .br-mid{contain:inline-size;--br-side-w:96px}
-  /* Colonne PV de largeur FIXE : les tokens passent EN COLONNE sous mon compteur
-     et au-dessus du compteur adverse (ils rayonnent vers l'extérieur, en miroir
-     du tapis) au lieu d'une ligne à droite qui volait jusqu'à 230px. */
-  #boardReplay .br-lifeside{width:var(--br-side-w);flex:0 0 var(--br-side-w);gap:6px;justify-content:center}
-  /* flex:1 1 auto (et non 1 1 0) : les deux blocs partent de leur hauteur
-     NATURELLE avant de se partager la place. Un camp à 5 permanents emprunte
-     donc à un camp qui n'en a aucun, au lieu d'être coupé dans sa moitié. */
-  #boardReplay .br-liferow{flex-direction:column;align-items:center;justify-content:flex-start;
-    gap:4px;width:100%;flex:1 1 auto;min-height:0}
-  /* Adversaire (bloc du haut) : ordre inversé → tokens AU-DESSUS, compteur collé
-     au centre. Moi (bloc du bas) : ordre naturel → compteur collé au centre,
-     tokens DESSOUS. Les deux compteurs se rejoignent ainsi au milieu. */
-  #boardReplay .br-liferow.br-opp{flex-direction:column-reverse}
-  #boardReplay .br-life{width:100%;box-sizing:border-box;padding:4px 5px}
-  #boardReplay .br-life-who{max-width:100%}
-  /* flex:1 1 auto + min-height:0 + overflow-y:auto : la colonne de tokens est
-     BORNÉE par la hauteur de la bande (.br-mid est en align-items:stretch, et
-     cette hauteur est figée par stabilizeStage) → en plein écran les tokens ne
-     peuvent plus gonfler natH et rétrécir tout le plateau. */
-  #boardReplay .br-tokrow{width:100%;max-width:none;gap:4px;justify-content:center;
-    align-content:flex-start;flex:1 1 auto;min-height:0;
-    overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:none}
-  #boardReplay .br-liferow.br-opp .br-tokrow{align-content:flex-end}
-  #boardReplay .br-tok{width:44px}                        /* 2 par rangée dans 96px */
-  /* ≥3 tokens distincts : tuiles réduites → 3 par rangée, ça tient sans scroll
-     dans la demi-hauteur de la bande. */
-  #boardReplay .br-tokrow:has(.br-tok:nth-child(3)) .br-tok{width:29px}
-  #boardReplay .br-tokrow:has(.br-tok:nth-child(3)) .br-tok .br-nm{font-size:.38rem;
-    -webkit-line-clamp:3;padding-top:5px}
-
-  /* ---- Piste de combat : la largeur récupérée sert à AGRANDIR les cartes ----
-     Budget (pire cas = 1 arme) : 429 (contenu du tapis) − 96 (PV) − 12 (gap)
-     = 321px de piste, soit 301px utiles (padding 10+10 conservé pour que la
-     pastille ⚔ .br-pw, en top/left:-7px, ne soit pas rognée).
-     Mêmes tailles en fenêtré et en plein écran : la piste y fait désormais la
-     même largeur, donc un seul jeu de valeurs suffit. */
-  #boardReplay .br-lane{min-width:0}
-  #boardReplay .br-lane .br-pcard{width:90px}             /* attaquant : 66 → 90 */
-  #boardReplay .br-lane .br-cardrow .br-pcard{width:60px} /* bloqueurs/renforts : 50 → 60 */
-  #boardReplay .br-lane .br-reacts .br-pcard{width:50px}  /* réactions : 44 → 50 */
-  #boardReplay .br-lane .br-pcard.br-lg{width:140px}      /* carte jouée : 100 → 140 */
-  #boardReplay .br-cardrow{max-width:300px}
-  /* Dans la passe d'armes on borne en % (PAS en px) : les deux camps se partagent
-     la piste et les rangées s'enroulent → rognage structurellement impossible,
-     quelle que soit la largeur réelle du tapis (héros à 2 armes, grosse main…). */
-  #boardReplay .br-duel .br-side{min-width:0}
-  #boardReplay .br-duel .br-cardrow,
-  #boardReplay .br-pumps .br-cardrow,
-  #boardReplay .br-reacts .br-cardrow{max-width:100%}
-  #boardReplay .br-kwline{max-width:100%}
-  #boardReplay .br-pitch-pill,#boardReplay .br-discard-pill,
-  #boardReplay .br-reveal-pill,#boardReplay .br-arc-prevent{max-width:100%}
-  /* Étape terminale : .br-mid--end masque la colonne PV → la piste s'étend à
-     toute la bande ; max-width:100% pour que la bannière suive la piste au lieu
-     de son plafond fixe de 360px (qui dépasserait les 321px de la piste). */
-  #boardReplay .br-banner.br-end{max-width:100%}
-}
+/* Rangée de permanents vide → pas d'étiquette orpheline (après la règle PC). */
+.br-perm:has(.br-tokrow:empty) .br-zl{display:none}
 
 /* ============================================================
    Compte + Amis (en-tête) — avatar, menu déroulant, bandeau ami

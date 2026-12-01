@@ -205,7 +205,9 @@
       meGrave: [], oppGrave: [], meBanish: [], oppBanish: [], meTokens: [], oppTokens: [],
       meSoul: [], oppSoul: [], meSoulCount: 0, oppSoulCount: 0,
       meEquipGone: [], oppEquipGone: [], meEquipUsed: [], oppEquipUsed: [], meBorn: [], oppBorn: [],
-      meEquipCounters: {}, oppEquipCounters: {}, life: { me: 0, opp: 0 }
+      meEquipCounters: {}, oppEquipCounters: {}, life: { me: 0, opp: 0 },
+      // Taille du deck au DÉBUT du tour (LIFE SNAPSHOTS du grabber) ; null = inconnue.
+      deck: { me: null, opp: null }
     };
     const steps = [];
     // Position de log de l'étape courante (index de ligne de l'événement en cours) :
@@ -221,7 +223,8 @@
       meEquipUsed: st.meEquipUsed.slice(), oppEquipUsed: st.oppEquipUsed.slice(),
       meBorn: st.meBorn.slice(), oppBorn: st.oppBorn.slice(),
       meEquipCounters: Object.assign({}, st.meEquipCounters), oppEquipCounters: Object.assign({}, st.oppEquipCounters),
-      life: { me: st.life.me, opp: st.life.opp }
+      life: { me: st.life.me, opp: st.life.opp },
+      deck: { me: st.deck.me, opp: st.deck.opp }
     });
     const push = (turn, actor, stage, hit) => steps.push({ turn, actor, stage, hit: hit || null, _idx: curIdx, form: { me: curForm.me, opp: curForm.opp }, state: snap() });
     const rm = (a, n) => { const k = a.findIndex(x => norm(x) === norm(n)); if (k >= 0) { a.splice(k, 1); return true; } return false; };
@@ -321,6 +324,7 @@
       // ne sont créées qu'en jouant → trompeur. Sans capture : aucun token.
       if (t.field) { st.meTokens = (t.field.me || []).slice(); st.oppTokens = (t.field.opp || []).slice(); }
       else { st.meTokens = []; st.oppTokens = []; }
+      { const dk = v => (typeof v === 'number' && v >= 0) ? v : null; st.deck = { me: dk(t.life && t.life.myDeck), opp: dk(t.life && t.life.oppDeck) }; }
       // Jetons Runechant fiables : la capture FIELD est prise par tour et affiche
       // souvent le Runechant avec un tour de retard. Preuve directe qu'un Runechant
       // agit CE tour-ci : un « … is dealing N arcane damage from Runechant ». On
@@ -691,7 +695,7 @@
         const reactions = curReactions.filter(r => r.owner === defSide).map(r => ({ nm: r.card, cp: r.cp }));
         const blockWho = curBlocks.length ? curBlocks[0].owner : defSide;
         const blkTxt = defCards.length ? ((blockWho === 'me' ? 'Tu défends' : HERO.opp + ' défend') + ' : ' + defCards.map(b => b.nm).join(', ')) : 'non bloqué';
-        push(label, atkSide, { type: 'clash', atk: { nm: pendingAtk.nm, cp: pendingAtk.cp, who: atkSide, power: link ? link.power : null, kw: link ? link.kw : [], discards: pendingAtk.discards, reveals: allReveals(pendingAtk, after) }, pumps: after.map(x => ({ nm: x.nm, cp: x.cp })), blocks: defCards, reactions, blockWho, verdict: 'interrupted', result: 'combat interrompu' , text: blkTxt });
+        push(label, atkSide, { type: 'clash', atk: { nm: pendingAtk.nm, cp: pendingAtk.cp, who: atkSide, power: link ? link.power : null, def: link && typeof link.defense === 'number' ? link.defense : null, kw: link ? link.kw : [], discards: pendingAtk.discards, reveals: allReveals(pendingAtk, after) }, pumps: after.map(x => ({ nm: x.nm, cp: x.cp })), blocks: defCards, reactions, blockWho, verdict: 'interrupted', result: 'combat interrompu' , text: blkTxt });
         atkBuf = []; openAtk = null; curBlocks = []; curReactions = [];
       };
       // Défausses provoquées par une carte (ex. Golden Tipple : « discard a card »
@@ -964,7 +968,7 @@
             const vt = dmg > 0 ? 'through' : 'blocked';
             const rtxt = dmg > 0 ? (dmg + ' dégât' + (dmg > 1 ? 's' : '') + ' pass' + (dmg > 1 ? 'ent' : 'e')) : '0 dégât — bloqué';
             const blkTxt = defCards.length ? ((blockWho === 'me' ? 'Tu défends' : HERO.opp + ' défend') + ' : ' + defCards.map(b => b.nm).join(', ')) : 'non bloqué';
-            push(label, atkSide, { type: 'clash', atk: { nm: attacker.nm, cp: attacker.cp, who: atkSide, power: link ? link.power : null, kw: link ? link.kw : [], discards: attacker.discards, reveals: allReveals(attacker, after) }, pumps: after.map(x => ({ nm: x.nm, cp: x.cp })), blocks: defCards, reactions, blockWho, verdict: vt, result: rtxt, text: blkTxt }, dmg > 0 ? defSide : null);
+            push(label, atkSide, { type: 'clash', atk: { nm: attacker.nm, cp: attacker.cp, who: atkSide, power: link ? link.power : null, def: link && typeof link.defense === 'number' ? link.defense : null, kw: link ? link.kw : [], discards: attacker.discards, reveals: allReveals(attacker, after) }, pumps: after.map(x => ({ nm: x.nm, cp: x.cp })), blocks: defCards, reactions, blockWho, verdict: vt, result: rtxt, text: blkTxt }, dmg > 0 ? defSide : null);
           }
           flushTransforms();   // transfo déclenchée par ce combat (ex. Mask of Deceit) → juste après le clash
           atkBuf = []; curBlocks = []; curReactions = [];
@@ -985,7 +989,7 @@
             const blkTxt = defCards.length ? ((blockWho === 'me' ? 'Tu défends' : HERO.opp + ' défend') + ' : ' + defCards.map(b => b.nm).join(', ')) : 'non bloqué';
             const lk = takeChain(openAtk.nm);   // attaque/défense effectives (buffs) de CETTE attaque
             const pumps = (openAtk.pumps || []).map(p => ({ nm: p.nm, cp: p.cp }));
-            push(label, openAtk.side, { type: 'clash', atk: { nm: openAtk.nm, cp: openAtk.cp, who: openAtk.side, power: lk ? lk.power : null, kw: lk ? lk.kw : [], discards: openAtk.discards, reveals: allReveals(openAtk, openAtk.pumps) }, pumps: pumps, blocks: defCards, reactions, blockWho, verdict: vt, result: rtxt, text: blkTxt }, dmg > 0 ? defSide : null);
+            push(label, openAtk.side, { type: 'clash', atk: { nm: openAtk.nm, cp: openAtk.cp, who: openAtk.side, power: lk ? lk.power : null, def: lk && typeof lk.defense === 'number' ? lk.defense : null, kw: lk ? lk.kw : [], discards: openAtk.discards, reveals: allReveals(openAtk, openAtk.pumps) }, pumps: pumps, blocks: defCards, reactions, blockWho, verdict: vt, result: rtxt, text: blkTxt }, dmg > 0 ? defSide : null);
           }
           flushTransforms();   // transfo déclenchée par ce combat (ex. Mask of Deceit) → juste après le clash
           openAtk = null; curBlocks = []; curReactions = [];
@@ -1164,57 +1168,60 @@
       (equipped ? counterBadges() : '') +
       '<div class="br-lab">' + esc(name) + '</div></div>';
   }
-  // Champ d'un joueur (tapis miroir) : rail cimetière·deck·pitch | héros entouré
-  // de son équipement + arme | arsenal. Les IDs des emplacements dynamiques
-  // (cimetière/pitch/arsenal) sont conservés pour que render() les remplisse.
+  // Nom court d'un héros (colonne Partie, libellés du combat, barre de lecture) :
+  // « Dr. Mortimer, Blight of the Pits » → « Dr. Mortimer », « Dorinthea Ironsong »
+  // → « Dorinthea ». Le nom complet reste affiché en dessous.
+  function shortHero(name) {
+    const s = String(name || '').trim();
+    if (!s) return '?';
+    if (s.indexOf(',') > 0) return s.split(',')[0].trim();
+    const w = s.split(/\s+/);
+    return (w.length > 1 && w[0].length <= 3) ? w.slice(0, 2).join(' ') : w[0];
+  }
+
+  // Champ d'un joueur, disposé comme le TAPIS OFFICIEL (et le plateau Talishar) :
+  // grille 9 colonnes × 3 rangées —
+  //   col. 1 : tête / torse / jambes · col. 2 : bras · col. 4-5-6 : arme G, HÉROS, arme D
+  //   col. 8 : pitch (+ soul) · col. 9 : deck, cimetière, banni
+  //   rangée côté combat : permanents/jetons · rangée côté joueur : arsenal, banni.
+  // Les colonnes 3 et 7 (1fr) absorbent la largeur : le héros reste au centre.
+  // Les IDs des emplacements dynamiques sont conservés pour render().
   function buildZone(side, pl, hasSoul) {
     const e = pl.equipment || {};
     const nm = k => (e[k] && e[k].name) || '—';
-    const gId = side === 'me' ? 'mGrave' : 'oGrave', pId = side === 'me' ? 'mPitch' : 'oPitch';
-    const arsId = side === 'me' ? 'mArsenal' : 'oArsenal', bId = side === 'me' ? 'mBanish' : 'oBanish';
-    const sId = side === 'me' ? 'mSoul' : 'oSoul';
-    // Emplacement « soul » (Boltyn, Breaker of Dawn…) ajouté seulement si la partie
-    // en utilise une (cf. usesSoul) → jamais de zone vide pour les autres héros.
-    const soulSlot = hasSoul ? '<div class="br-slot p-soul" id="br-' + sId + '" title="Soul">Soul</div>' : '';
-    const leftRail = '<div class="br-rail br-left">' +
-      '<div class="br-slot p-grave" id="br-' + gId + '">Cimetière</div>' +
-      '<div class="br-deck p-deck" title="Deck"></div>' +
-      '<div class="br-slot p-pitch" id="br-' + pId + '">Pitch</div>' +
-      '<div class="br-slot p-banish" id="br-' + bId + '" title="Banni">Banni</div>' +
-      soulSlot +
-      '</div>';
-    const equip = '<div class="br-equip">' +
-      gcard(side, 'head', nm('head')) + gcard(side, 'chest', nm('chest')) +
-      gcard(side, 'arms', nm('arms')) + gcard(side, 'legs', nm('legs')) + '</div>';
-    // Arme(s) : on affiche weaponL ET weaponR (main + main gauche/off-hand, ex.
-    // « Arcane Lantern »), en sautant les slots vides — sinon la 2e arme adverse
-    // n'apparaissait pas sur le plateau. data-equip = rawKey (nom BRUT, suffixe
-    // dual-wield compris) : identifie la copie exacte, pas juste le nom affiché
-    // — sinon deux dagues identiques (ex. deux « Hunter's Klaive ») partagent la
-    // même clé et une seule destruction en masquerait deux (ou aucune).
-    const wpnTile = (it, slot) => (it && it.name)
-      ? '<div class="br-gcard br-' + side + ' br-wpn" data-equip="' + esc(rawKey(it)) + '" data-slot="' + esc(slot) + '"><div class="br-art" data-card="' + esc(it.name) + '"></div>' + counterBadges() + '<div class="br-lab">' + esc(it.name) + '</div></div>'
+    const S = side === 'me' ? 'm' : 'o';
+    const near = side === 'me' ? 1 : 3, far = side === 'me' ? 3 : 1;   // rangée côté combat / côté joueur
+    const at = (r, c, html, cls) => '<div class="br-cell' + (cls ? ' ' + cls : '') + '" style="grid-row:' + r + ';grid-column:' + c + '">' + html + '</div>';
+    // Emplacement de zone : libellé TOUJOURS visible (vide = texte dans le cadre
+    // pointillé ; rempli = étiquette « Cimetière 7 » posée sur la carte).
+    const slot = (id, cls, label) => '<div class="br-slot ' + cls + '" id="br-' + id + '" data-label="' + label + '">' + label + '</div>';
+    // Arme(s) : weaponL ET weaponR (main + off-hand, ex. « Arcane Lantern »), en
+    // sautant les slots vides. data-equip = rawKey (nom BRUT, suffixe dual-wield
+    // compris) : identifie la copie exacte — deux dagues identiques ne partagent
+    // pas la même clé (une destruction n'en masque qu'une).
+    const wpnTile = (it, slotK) => (it && it.name)
+      ? '<div class="br-gcard br-' + side + ' br-wpn" data-equip="' + esc(rawKey(it)) + '" data-slot="' + esc(slotK) + '"><div class="br-art" data-card="' + esc(it.name) + '"></div>' + counterBadges() + '<div class="br-lab">' + esc(it.name) + '</div></div>'
       : '';
-    // Armes CRÉÉES en jeu (ex. Graphene Chelicera par le pouvoir d'Arakni,
-    // Orb-Weaver) : absentes de l'équipement de départ, ajoutées par
-    // buildTimeline() dans createdWeapons. Masquées tant que non « nées »
-    // (br-unborn, cf. applyBornState) — data-equip pour qu'une destruction
-    // ultérieure les masque aussi.
+    // Armes CRÉÉES en jeu (ex. Graphene Chelicera, Arakni Orb-Weaver) : masquées
+    // tant que non « nées » (br-unborn, cf. applyBornState).
     const bornTile = cw => '<div class="br-gcard br-' + side + ' br-wpn br-unborn" data-equip="' + esc(cw.key) + '" data-born="' + esc(cw.key) + '"><div class="br-art" data-card="' + esc(cw.name) + '"></div><div class="br-lab">' + esc(cw.name) + '</div></div>';
-    const createdWpns = ((pl.createdWeapons || [])).map(bornTile).join('');
-    // Armes regroupées dans .br-wpns : avec l'équipement (à gauche du héros) et
-    // les armes (à droite), le héros est l'ancre CENTRALE du cluster. Sans ce
-    // regroupement, un joueur à 1 arme et un à 2 armes décalaient leur héros
-    // (cluster centré de largeur variable) → les deux camps ne s'alignaient pas.
-    const cluster = '<div class="br-cluster">' + equip +
-      gcard(side, 'hero', pl.hero || '?', true) +
-      '<div class="br-wpns">' + wpnTile(e.weaponL, 'weaponL') + wpnTile(e.weaponR, 'weaponR') + createdWpns + '</div>' +
-      '</div>';
-    const rightRail = '<div class="br-rail br-right">' +
-      '<div class="br-zpair"><span class="br-zlbl">Arsenal</span>' +
-        '<div class="br-slot br-arsenal" id="br-' + arsId + '">Arsenal</div></div>' +
-      '</div>';
-    return leftRail + cluster + rightRail;
+    const createdWpns = (pl.createdWeapons || []).map(bornTile).join('');
+    return (
+      at(1, 1, gcard(side, 'head', nm('head'))) +
+      at(2, 1, gcard(side, 'chest', nm('chest'))) +
+      at(3, 1, gcard(side, 'legs', nm('legs'))) +
+      at(2, 2, gcard(side, 'arms', nm('arms'))) +
+      at(2, 4, wpnTile(e.weaponL, 'weaponL')) +
+      at(2, 5, gcard(side, 'hero', pl.hero || '?', true)) +
+      at(2, '6 / 8', '<div class="br-wpns">' + wpnTile(e.weaponR, 'weaponR') + createdWpns + '</div>', 'br-cell-start') +
+      at(2, 8, slot(S + 'Pitch', 'p-pitch', 'Pitch')) +
+      at(2, 9, '<div class="br-deck p-deck" title="Deck (taille au début du tour)"><span class="br-slot-tag" id="br-' + S + 'Deck">Deck</span></div>') +
+      at(near, 9, slot(S + 'Grave', 'p-grave', 'Cimetière')) +
+      at(far, 9, slot(S + 'Banish', 'p-banish', 'Banni')) +
+      at(far, 5, slot(S + 'Arsenal', 'br-arsenal', 'Arsenal')) +
+      (hasSoul ? at(far, 8, slot(S + 'Soul', 'p-soul', 'Soul')) : '') +
+      at(near, '2 / 8', '<div class="br-perm"><span class="br-zl">Permanents</span><div class="br-tokrow" id="br-' + (side === 'me' ? 'meTok' : 'oppTok') + '"></div></div>')
+    );
   }
 
   function mount(container, GAME) {
@@ -1223,46 +1230,89 @@
     CUR_IDS = data.cardIds || {};
     if (!steps.length) { container.innerHTML = '<div class="br-empty">Pas d\'action à rejouer pour cette partie.</div>'; return; }
 
-    // Tokens/permanents qui RESTENT en jeu : affichés en ligne à droite du
-    // compteur de vie de leur propriétaire (adversaire en haut, toi en bas —
-    // miroir des PV). Conteneurs remplis à chaque étape depuis l'état (terrain
-    // réel capté par le grabber, sinon repli par héros) ; vides = invisibles.
+    // Icônes (SVG au trait, héritent de la couleur du texte).
+    const ICON = {
+      restart: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 20 9 12l10-8v16z"/><path d="M5 19V5"/></svg>',
+      prev: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>',
+      next: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>',
+      play: '<svg viewBox="0 0 24 24" aria-hidden="true" class="br-ico-fill"><path d="M7 4v16l13-8z"/></svg>',
+      pause: '<svg viewBox="0 0 24 24" aria-hidden="true" class="br-ico-fill"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>',
+      flag: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><path d="M4 22v-7"/></svg>'
+    };
+    // Carte « Partie » d'un joueur (colonne de droite sur PC, ligne au-dessus /
+    // au-dessous de son champ sur mobile) : nom court, nom complet, PV, écart du
+    // tour, main/arsenal/deck.
+    const plCard = side => {
+      const S = side === 'me' ? 'm' : 'o';
+      return '<div class="br-pl br-' + side + '" id="br-' + S + 'Pl">' +
+        '<div class="br-pl-top"><span class="br-pl-name">' + esc(shortHero(data.hero[side])) + (side === 'me' ? '<span class="br-pl-you"> · toi</span>' : '') + '</span><span class="br-pl-tag" id="br-' + S + 'Tag"></span></div>' +
+        '<div class="br-pl-full">' + esc(data.hero[side]) + '</div>' +
+        '<div class="br-pl-life"><span class="br-life-n" id="br-' + S + 'LifeTok">0</span><span class="br-pl-delta" id="br-' + S + 'Delta"></span></div>' +
+        '<div class="br-pl-meta" id="br-' + S + 'Meta"></div>' +
+      '</div>';
+    };
 
     container.innerHTML =
       '<div class="br-wrap">' +
-        '<div class="br-toolbar" role="group" aria-label="Contrôles de lecture">' +
-          '<button class="br-tool" data-act="restart" title="Recommencer" aria-label="Recommencer">⏮</button>' +
-          '<button class="br-tool" data-act="prev" title="Étape précédente" aria-label="Étape précédente">‹</button>' +
-          '<button class="br-tool br-play" data-act="play" title="Lecture automatique" aria-label="Lecture automatique">▶</button>' +
-          '<button class="br-tool" data-act="next" title="Étape suivante" aria-label="Étape suivante">›</button>' +
-        '</div>' +
         '<div class="br-mat">' +
-          '<div class="br-hand br-opp" id="br-oppHand"></div>' +
           '<div class="br-field br-opp" id="br-fOpp">' + buildZone('opp', P.opp, data.usesSoul.opp) + '</div>' +
-          '<div class="br-mid">' +
-            '<span class="br-turnchip" id="br-turnPill"> </span>' +
-            '<div class="br-lifeside">' +
-              '<div class="br-liferow br-opp">' +
-                '<div class="br-life br-opp"><span class="br-life-who">' + esc(data.hero.opp) + '</span><span class="br-life-n" id="br-oLifeTok">0</span></div>' +
-                '<div class="br-tokrow br-opp" id="br-oppTok"></div>' +
-              '</div>' +
-              '<div class="br-liferow br-me">' +
-                '<div class="br-life br-me"><span class="br-life-who">' + esc(data.hero.me) + '</span><span class="br-life-n" id="br-mLifeTok">0</span></div>' +
-                '<div class="br-tokrow br-me" id="br-meTok"></div>' +
-              '</div>' +
-            '</div>' +
-            '<div class="br-lane" id="br-stage"></div>' +
-          '</div>' +
+          '<div class="br-mid"><div class="br-lane" id="br-stage"></div></div>' +
           '<div class="br-field br-me br-active" id="br-fMe">' + buildZone('me', P.me, data.usesSoul.me) + '</div>' +
-          '<div class="br-hand br-me" id="br-myHand"></div>' +
+          '<div class="br-handrow"><span class="br-zl">Ta main</span><div class="br-hand br-me" id="br-myHand"></div></div>' +
         '</div>' +
-        '<div class="br-timeline">' +
-          '<div class="br-tl-top"><span class="br-tl-lbl">Timeline</span>' +
-            '<span class="br-info"><span id="br-turnLbl"> </span> · étape <b id="br-stepN">1</b>/<b id="br-stepTot">' + steps.length + '</b></span></div>' +
-          '<input type="range" id="br-slider" min="0" max="' + (steps.length - 1) + '" value="0" aria-label="Position dans la partie">' +
-          '<div class="br-ticks"><span>Début</span><span>Fin</span></div>' +
+        '<aside class="br-panel" aria-label="Partie">' +
+          plCard('opp') +
+          '<div class="br-chain"><div class="br-chain-h" id="br-turnPill"> </div><div class="br-chain-list" id="br-chainList"></div></div>' +
+          plCard('me') +
+        '</aside>' +
+        '<div class="br-player">' +
+          '<div class="br-toolbar" role="group" aria-label="Contrôles de lecture">' +
+            '<button class="br-tool" data-act="restart" title="Recommencer" aria-label="Recommencer">' + ICON.restart + '</button>' +
+            '<button class="br-tool" data-act="prev" title="Étape précédente (←)" aria-label="Étape précédente">' + ICON.prev + '</button>' +
+            '<button class="br-tool br-play" data-act="play" title="Lecture automatique" aria-label="Lecture automatique">' + ICON.play + '</button>' +
+            '<button class="br-tool" data-act="next" title="Étape suivante (→)" aria-label="Étape suivante">' + ICON.next + '</button>' +
+          '</div>' +
+          '<div class="br-track">' +
+            '<div class="br-segs" id="br-segs"></div>' +
+            '<div class="br-marks" id="br-marks"></div>' +
+            '<input type="range" id="br-slider" min="0" max="' + (steps.length - 1) + '" value="0" aria-label="Position dans la partie">' +
+          '</div>' +
+          '<div class="br-info"><span class="br-info-turn" id="br-turnLbl"> </span>' +
+            '<span class="br-info-step">étape <b id="br-stepN">1</b>/<b id="br-stepTot">' + steps.length + '</b><span class="br-kbd"> · ← →</span></span></div>' +
         '</div>' +
       '</div>';
+
+    // Barre de lecture : un segment par TOUR (couleur du joueur dont c'est le
+    // tour), un point aux dégâts (rouge : tu perds des PV ; vert : l'adversaire),
+    // un drapeau à la fin. Positions alignées sur le pouce du curseur : la piste
+    // est en retrait de la moitié du pouce, étape k à k/(N-1) de sa largeur.
+    const N = steps.length, frac = k => (N > 1 ? k / (N - 1) : 0);
+    const pct = v => (Math.max(0, Math.min(1, v)) * 100).toFixed(3) + '%';
+    const turnGroups = [];
+    steps.forEach((st0, k) => {
+      const g = turnGroups[turnGroups.length - 1];
+      if (g && g.turn === st0.turn) g.b = k;
+      else turnGroups.push({ turn: st0.turn, a: k, b: k, side: st0.actor === 'me' ? 'me' : 'opp' });
+    });
+    const segLabel = g => {
+      const m = /Tour\s+(\d+)/.exec(g.turn || '');
+      if (!m) return /ouverture/i.test(g.turn || '') ? 'Ouv.' : '';
+      return shortHero(data.hero[g.side]).replace(/^(Dr\.|Ser)\s+/, '').charAt(0) + m[1];
+    };
+    container.querySelector('#br-segs').innerHTML = turnGroups.map((g, gi) => {
+      const l = frac(g.a - 0.5), r = frac(g.b + 0.5);
+      return '<div class="br-seg br-' + g.side + '" data-g="' + gi + '" title="' + esc(g.turn) + '" style="left:' + pct(l) + ';width:' + pct(r - l) + '"><span class="br-seg-l">' + esc(segLabel(g)) + '</span></div>';
+    }).join('');
+    let marks = '';
+    for (let k = 1; k < N; k++) {
+      const v = steps[k].hit; if (v !== 'me' && v !== 'opp') continue;
+      const d = steps[k].state.life[v] - steps[k - 1].state.life[v];
+      const who = shortHero(data.hero[v]);
+      marks += '<span class="br-mark br-mark-' + v + '" style="left:' + pct(frac(k)) + '" title="' + esc((d < 0 ? d + ' PV · ' : 'Dégâts · ') + who) + '"></span>';
+    }
+    const lastStage = steps[N - 1].stage;
+    if (lastStage && lastStage.type === 'end') marks += '<span class="br-flag" title="' + esc(String(lastStage.big || 'Fin').replace(/^🏆\s*/, '')) + '">' + ICON.flag + '</span>';
+    container.querySelector('#br-marks').innerHTML = marks;
 
     paintArt(container);   // équipement + héros (statique)
 
@@ -1275,7 +1325,7 @@
     // Badge de puissance EFFECTIVE (buffs compris) affiché sur la carte d'attaque.
     const pwBadge = c => (c && c.power != null) ? '<span class="br-pw" title="Attaque effective (buffs compris)">' + c.power + '</span>' : '';
     const pitchAttr = c => (c && (c.cp === 1 || c.cp === 2 || c.cp === 3)) ? ' data-pitch="' + c.cp + '"' : '';
-    const pcard = (c, side, lg) => '<div class="br-pcard br-' + side + (lg ? ' br-lg' : '') + '" data-card="' + esc(c.nm) + '"><div class="br-art" data-card="' + esc(c.nm) + '"' + pitchAttr(c) + '></div><div class="br-nm">' + esc(c.nm) + '</div>' + pwBadge(c) + '</div>';
+    const pcard = (c, side, lg, cls) => '<div class="br-pcard br-' + side + (lg ? ' br-lg' : '') + (cls ? ' ' + cls : '') + '" data-card="' + esc(c.nm) + '"><div class="br-art" data-card="' + esc(c.nm) + '"' + pitchAttr(c) + '></div><div class="br-nm">' + esc(c.nm) + '</div>' + pwBadge(c) + '</div>';
     const kwLine = c => (c && c.kw && c.kw.length) ? '<div class="br-kwline">' + c.kw.map(k => '<span class="br-kw">' + esc(KW_LABEL[k] || k) + '</span>').join('') + '</div>' : '';
     // Cartes défaussées PAR cette carte (ex. Golden Tipple) : petite pill façon
     // « pitch », pour montrer ce qui a quitté la main en coût/effet de jeu.
@@ -1283,6 +1333,8 @@
     // Cartes RÉVÉLÉES par cette carte (ex. Ravenous Rabble, qui révèle le dessus
     // du deck) : petite pill sous la carte, pour donner le NOM de ce qui a été vu.
     const revealLine = r => (r && r.length) ? '<span class="br-reveal-pill">👁 révèle ' + esc(r.join(', ')) + '</span>' : '';
+    const SWORD = '<svg class="br-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="m13 19 6-6"/><path d="m16 16 4 4"/><path d="m19 21 2-2"/></svg>';
+    const SHIELD = '<svg class="br-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>';
     function buildStage(s) {
       if (s.type === 'banner') return '<div class="br-banner br-' + s.side + '"><div class="br-big">' + esc(s.big) + '</div><div class="br-sub">' + esc(s.sub) + '</div></div>';
       if (s.type === 'end') return '<div class="br-banner br-end br-' + s.side + '"><div class="br-big">' + esc(s.big) + '</div><div class="br-sub">' + esc(s.sub) + '</div></div>';
@@ -1299,15 +1351,36 @@
         return '<div class="br-playone br-' + s.side + '">' + pcard(s.card, s.side, true) + (s.act ? '<span class="br-act">⚡ activé</span>' : '') + (s.reaction ? '<span class="br-react">↩ réaction</span>' : '') + (s.token ? '<span class="br-act">✨ jeton</span>' : '') + (s.banish ? '<span class="br-react">🗑 banni</span>' : '') + (s.soul ? '<span class="br-react">📿 chargée (soul)</span>' : '') + (s.chosen ? '<span class="br-chosen">🃏 ' + esc(s.chosen) + ' choisie</span>' : '') + (s.pitch ? '<span class="br-pitch-pill">🔷 pitch ' + esc(s.pitch) + '</span>' : '') + discardLine(s.discards) + revealLine(s.reveals) + (s.dmg > 0 ? '<div class="br-verdict br-through">💥 ' + s.dmg + ' dégât' + (s.dmg > 1 ? 's' : '') + ' d\'arcane</div>' : '') + (s.heal > 0 ? '<div class="br-verdict br-heal">❤️ +' + s.heal + ' vie</div>' : '') + preventLine + '</div>';
       }
       if (s.type === 'clash') {
-        const bl = s.blocks.length ? s.blocks.map(b => pcard(b, s.blockWho)).join('') : '<span class="br-noblock">Non bloqué</span>';
-        // Renforts (pumps/réactions d'attaque, ex. Lightning Press) : petites
-        // cartes sous l'attaque, pour garder trace de ce qui a été joué dessus.
-        const pumps = (s.pumps && s.pumps.length) ? '<div class="br-pumps"><span class="br-pumps-lbl">+ renfort</span><div class="br-cardrow">' + s.pumps.map(p => pcard(p, s.atk.who)).join('') + '</div></div>' : '';
-        // Réactions/instants joués par le défenseur (sigils, etc.) : rangée à part,
-        // SOUS la défense, pour signaler qu'ils ont été joués sans les faire passer
-        // pour des bloqueurs (ils n'ont pas de valeur de défense).
-        const reacts = (s.reactions && s.reactions.length) ? '<div class="br-reacts"><span class="br-reacts-lbl">↩ réactions</span><div class="br-cardrow">' + s.reactions.map(r => pcard(r, s.blockWho)).join('') + '</div></div>' : '';
-        return '<div class="br-phase">Combat</div><div class="br-duel"><div class="br-side"><span class="br-duel-who">Attaque</span>' + pcard(s.atk, s.atk.who) + kwLine(s.atk) + discardLine(s.atk.discards) + revealLine(s.atk.reveals) + pumps + '</div><span class="br-arrow">→</span><div class="br-side"><span class="br-duel-who">Défense</span><div class="br-cardrow">' + bl + '</div>' + reacts + '</div></div><div class="br-verdict br-' + s.verdict + '">' + (s.verdict === 'blocked' ? '✓ ' : s.verdict === 'interrupted' ? '⚔ ' : '💥 ') + esc(s.result) + '</div>';
+        const aw = s.atk.who === 'me' ? 'me' : 'opp';
+        const dw = s.blockWho || (aw === 'me' ? 'opp' : 'me');
+        // Attaque : la puissance EFFECTIVE est affichée en grand au centre → pas
+        // de pastille sur la carte (copie sans power).
+        const atkCard = pcard(Object.assign({}, s.atk, { power: null }), aw, false, 'br-atkcard');
+        // Renforts (pumps/réactions d'attaque, ex. Jagged Edge) : petites cartes
+        // à côté de l'attaque.
+        const pumps = (s.pumps && s.pumps.length) ? '<div class="br-pumps"><div class="br-cardrow">' + s.pumps.map(p => pcard(p, aw)).join('') + '</div><span class="br-pumps-lbl">+ renfort</span></div>' : '';
+        // Défense : vrais bloqueurs (« blocked with ») PUIS cartes jouées par le
+        // défenseur pendant le combat (réactions de défense depuis l'arsenal, ex.
+        // Viral Diffusion, sigils…), étiquetées « réaction ». Plus de « Non bloqué »
+        // quand une réaction a défendu (la défense effective le confirme).
+        const reacts = s.reactions || [];
+        const defCards = s.blocks.map(b => pcard(b, dw)).join('') +
+          reacts.map(r => '<div class="br-tagged">' + pcard(r, dw) + '<span class="br-tag">réaction</span></div>').join('');
+        const defBody = (s.blocks.length || reacts.length) ? '<div class="br-cardrow">' + defCards + '</div>'
+          : '<span class="br-noblock">' + (s.atk.def > 0 ? 'Pas de bloqueur' : 'Non bloqué') + '</span>';
+        // Duel chiffré : attaque contre défense effectives (chaîne de combat).
+        const hasPw = s.atk.power != null, hasDef = s.atk.def != null;
+        const nums = hasPw
+          ? '<div class="br-nums"><span class="br-num br-' + aw + '" title="Attaque effective (buffs compris)">' + SWORD + s.atk.power + '</span>' +
+            (hasDef ? '<span class="br-vs">contre</span><span class="br-num br-' + dw + '" title="Défense effective">' + s.atk.def + SHIELD + '</span>' : '') + '</div>'
+          : '';
+        const mark = s.verdict === 'blocked' ? '✓ ' : s.verdict === 'interrupted' ? '⚔ ' : '💥 ';
+        return '<div class="br-duel">' +
+          '<div class="br-side br-atkside"><span class="br-duel-who br-' + aw + '">Attaque · ' + esc(shortHero(data.hero[aw])) + '</span>' +
+            '<div class="br-atkrow">' + atkCard + pumps + '</div>' + kwLine(s.atk) + discardLine(s.atk.discards) + revealLine(s.atk.reveals) + '</div>' +
+          '<div class="br-score">' + nums + '<div class="br-verdict br-' + s.verdict + '">' + mark + esc(s.result) + '</div></div>' +
+          '<div class="br-side br-defside"><span class="br-duel-who br-' + dw + '">Défense · ' + esc(shortHero(data.hero[dw])) + '</span>' + defBody + '</div>' +
+        '</div>';
       }
       return '';
     }
@@ -1320,10 +1393,9 @@
       const top = cards[cards.length - 1];
       const topNm = (top && typeof top === 'object') ? top.nm : top;
       const topCp = (top && typeof top === 'object' && (top.cp === 1 || top.cp === 2 || top.cp === 3)) ? top.cp : null;
-      let inner = '<span class="br-slot-tag">' + label + '</span>';
+      let inner = '<span class="br-slot-tag">' + label + ' ' + n + '</span>';
       inner += mode === 'back' ? '<div class="br-zcard br-back"></div>'
         : '<div class="br-zcard br-' + side + (mode === 'grave' ? ' br-grave' : '') + '"><div class="br-art" data-card="' + esc(topNm) + '"' + (topCp ? ' data-pitch="' + topCp + '"' : '') + '></div><div class="br-nm">' + esc(topNm) + '</div></div>';
-      if (n > 1) inner += '<span class="br-badge">×' + n + '</span>';
       el.innerHTML = inner;
       // Zone à cartes NOMMÉES (cimetière/banni/pitch/mon arsenal) → cliquable pour
       // voir TOUT le contenu (l'arsenal adverse est face cachée « back » → non).
@@ -1348,7 +1420,6 @@
       if (!count) el.innerHTML = '<span class="br-handempty">' + emptyTxt + '</span>';
     }
     function renderHands(s) {
-      backs($('#br-oppHand'), s.oppHandCount, 'main vide');
       const mh = $('#br-myHand');
       if (s.meFaceUp) {
         mh.innerHTML = '';
@@ -1406,8 +1477,11 @@
     // repeint l'image de la nouvelle forme.
     function setHeroForm(side, name, fieldSel) {
       if (!name) return;
-      const who = $('.br-liferow.br-' + side + ' .br-life-who');
-      if (who && who.textContent !== name) who.textContent = name;
+      const S = side === 'me' ? 'm' : 'o';
+      const full = $('#br-' + S + 'Pl .br-pl-full');
+      if (full && full.textContent !== name) full.textContent = name;
+      const shortEl = $('#br-' + S + 'Pl .br-pl-name');
+      if (shortEl && shortEl.firstChild && shortEl.firstChild.nodeType === 3 && shortEl.firstChild.nodeValue !== shortHero(name)) shortEl.firstChild.nodeValue = shortHero(name);
       const field = $(fieldSel); if (!field) return;
       const hero = field.querySelector('.br-hero'); if (!hero) return;
       const lab = hero.querySelector('.br-lab'); if (lab && lab.textContent !== name) lab.textContent = name;
@@ -1429,7 +1503,46 @@
       const mid = container.querySelector('.br-mid');
       if (mid) mid.classList.toggle('br-mid--end', !!(s.stage && s.stage.type === 'end'));
       $('#br-mLifeTok').textContent = stt.life.me; $('#br-oLifeTok').textContent = stt.life.opp;
-      $('#br-turnPill').textContent = s.turn;
+      // Tour courant : premier index du tour, joueur dont c'est le tour.
+      let g0 = turnGroups.findIndex(g => i >= g.a && i <= g.b); if (g0 < 0) g0 = 0;
+      const grp = turnGroups[g0], k0 = grp.a;
+      const tm = /Tour\s+(\d+)/.exec(s.turn || '');
+      const turnTitle = tm ? ('Tour ' + tm[1] + ' · ' + shortHero(data.hero[grp.side])) : (s.turn || '');
+      $('#br-turnPill').textContent = turnTitle;
+      // PV : écart depuis le début du tour (−3 en rouge, +2 en vert).
+      ['me', 'opp'].forEach(sd => {
+        const S = sd === 'me' ? 'm' : 'o';
+        const d = stt.life[sd] - steps[k0].state.life[sd];
+        const dEl = $('#br-' + S + 'Delta');
+        dEl.textContent = d ? (d > 0 ? '+' + d : String(d).replace('-', '−')) : '';
+        dEl.className = 'br-pl-delta' + (d < 0 ? ' br-neg' : d > 0 ? ' br-pos' : '');
+        $('#br-' + S + 'Pl').classList.toggle('br-pl-active', grp.side === sd);
+        $('#br-' + S + 'Tag').textContent = grp.side === sd ? 'joue' : '';
+        const dk = stt.deck ? stt.deck[sd] : null;
+        const dEl2 = $('#br-' + S + 'Deck'); if (dEl2) dEl2.textContent = dk != null ? 'Deck ' + dk : 'Deck';
+      });
+      const myHandN = stt.meFaceUp ? stt.meHandCards.length : stt.meHandCount;
+      const metaTxt = (h, a, dk) => 'main ' + h + ' · arsenal ' + a + (dk != null ? ' · deck ' + dk : '');
+      $('#br-oMeta').textContent = metaTxt(stt.oppHandCount, stt.oppArsenalCount || 0, stt.deck ? stt.deck.opp : null);
+      $('#br-mMeta').textContent = metaTxt(myHandN, (stt.meArsenal || []).length, stt.deck ? stt.deck.me : null);
+      // Chaîne du tour : chaque combat du tour jusqu'à l'étape courante, avec son issue.
+      let links = '';
+      for (let k = k0, n = 0; k <= i; k++) {
+        const c = steps[k].stage; if (!c || c.type !== 'clash') continue;
+        n++;
+        const dv = c.atk.who === 'me' ? 'opp' : 'me';
+        const lost = k > 0 ? steps[k].state.life[dv] - steps[k - 1].state.life[dv] : 0;
+        const what = esc(c.atk.nm) + (c.pumps && c.pumps.length ? ' + ' + esc(c.pumps.map(x => x.nm).join(' + ')) : '') + (c.atk.power != null ? ' · ' + c.atk.power : '');
+        const res = c.verdict === 'through' ? ('touché' + (lost < 0 ? ' · ' + String(lost).replace('-', '−') + ' PV' : ''))
+          : c.verdict === 'interrupted' ? 'interrompu'
+          : ('bloqué' + (c.atk.def != null ? ' · ' + c.atk.def + ' en défense' : ''));
+        links += '<div class="br-link' + (k === i ? ' br-link-cur' : '') + '"><span class="br-link-n">' + n + '</span><div class="br-link-b"><span class="br-link-t">' + what + '</span><span class="br-link-r br-' + c.verdict + '">' + res + '</span></div></div>';
+      }
+      $('#br-chainList').innerHTML = links || '<span class="br-chain-empty">Pas d\'attaque ce tour (pour l\'instant)</span>';
+      container.querySelectorAll('.br-seg').forEach((el, gi) => {
+        el.classList.toggle('br-seg-past', turnGroups[gi].a <= i);
+        el.classList.toggle('br-seg-cur', gi === g0);
+      });
       renderHands(stt);
       fillSlot('#br-mPitch', 'Pitch', stt.mePitch, 'me', 'up', 'pitch');
       fillSlot('#br-oPitch', 'Pitch', stt.oppPitch, 'opp', 'up', 'pitch');
@@ -1466,7 +1579,7 @@
       $('#br-fMe').classList.toggle('br-active', s.actor === 'me');
       $('#br-fOpp').classList.toggle('br-active', s.actor === 'opp');
       slider.value = i; slider.style.setProperty('--pct', (steps.length > 1 ? i / (steps.length - 1) * 100 : 0) + '%');
-      $('#br-stepN').textContent = i + 1; $('#br-turnLbl').textContent = s.turn;
+      $('#br-stepN').textContent = i + 1; $('#br-turnLbl').textContent = turnTitle;
       container.querySelector('[data-act="prev"]').disabled = (i === 0);
       container.querySelector('[data-act="next"]').disabled = (i === steps.length - 1);
       if (s.hit && prev != null && prev < i) { const el = $(s.hit === 'me' ? '#br-mLifeTok' : '#br-oLifeTok'); if (el) { el.classList.remove('br-hit'); void el.offsetWidth; el.classList.add('br-hit'); } }
@@ -1474,14 +1587,30 @@
       paintArt(container);
     }
     function go(n, prev) { i = Math.max(0, Math.min(steps.length - 1, n)); render(prev); container.__brIndex = i; }
-    function stop() { playing = false; clearInterval(timer); $('.br-play').innerHTML = '▶'; $('.br-play').title = 'Lecture automatique'; }
-    function play() { if (i >= steps.length - 1) go(0); playing = true; $('.br-play').innerHTML = '❚❚'; $('.br-play').title = 'Pause'; timer = setInterval(() => { if (i >= steps.length - 1) { stop(); return; } go(i + 1, i); }, 1150); }
+    function stop() { playing = false; clearInterval(timer); $('.br-play').innerHTML = ICON.play; $('.br-play').title = 'Lecture automatique'; }
+    function play() { if (i >= steps.length - 1) go(0); playing = true; $('.br-play').innerHTML = ICON.pause; $('.br-play').title = 'Pause'; timer = setInterval(() => { if (i >= steps.length - 1) { stop(); return; } go(i + 1, i); }, 1150); }
 
     container.querySelector('[data-act="next"]').addEventListener('click', () => { stop(); go(i + 1, i); });
     container.querySelector('[data-act="prev"]').addEventListener('click', () => { stop(); go(i - 1, i); });
     container.querySelector('[data-act="restart"]').addEventListener('click', () => { stop(); go(0, null); });
     $('.br-play').addEventListener('click', () => { playing ? stop() : play(); });
     slider.addEventListener('input', () => { stop(); go(parseInt(slider.value, 10), i); });
+    // Clavier : ← → pour reculer/avancer d'une étape (onglet Table visible, hors
+    // champ de saisie et hors zoom de zone). Posé UNE fois par conteneur ; il
+    // passe par container.__brNav, réaffecté à chaque montage (pas de i périmé).
+    container.__brNav = { step: d => { stop(); go(i + d, i); } };
+    if (!container.__brKeyBound) {
+      container.__brKeyBound = true;
+      document.addEventListener('keydown', e => {
+        if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.ctrlKey || e.metaKey) return;
+        if (!container.offsetParent && !container.classList.contains('br-fs')) return;
+        const t = e.target;
+        if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;   // le curseur gère ← → lui-même
+        const z = container.__brZoom; if (z && z.el && !z.el.hidden) return;
+        const nav = container.__brNav; if (!nav) return;
+        e.preventDefault(); nav.step(e.key === 'ArrowLeft' ? -1 : 1);
+      });
+    }
 
     // ---- Survol : aperçu de la carte en grand (lisibilité ; desktop) ----
     // L'aperçu vit DANS le conteneur : en plein écran NATIF (requestFullscreen
@@ -1598,7 +1727,7 @@
       const cap = wide ? maxH : Math.min(maxH, Math.round(window.innerHeight * 0.40));
       stage.style.height = cap + 'px';
       stage.style.overflowY = cap < maxH ? 'auto' : '';
-      stage.style.width = wide && maxW ? maxW + 'px' : '';
+      stage.style.width = '';                      // la piste remplit la bande (plus de PV à coller à sa gauche)
       render(null);                                // ré-affiche l'étape courante dans la boîte figée
     }
 
@@ -1661,7 +1790,12 @@
       wrap.style.marginBottom = Math.round(sh - natH) + 'px';
     }
     // Ordre : figer la piste (hauteur stable), PUIS mettre à l'échelle l'ensemble.
-    function relayout() { const w = container.querySelector('.br-wrap'); if (w) w.style.transform = ''; stabilizeStage(); fitBoard(); }
+    // Libellé de tour (« D2 ») masqué s'il ne tient pas dans son segment (tour
+    // d'une seule étape) : sinon les libellés voisins se chevauchent (« OuA1 »).
+    function fitSegLabels() {
+      container.querySelectorAll('.br-seg-l').forEach(l => { l.style.visibility = ''; if (l.scrollWidth > l.clientWidth + 1) l.style.visibility = 'hidden'; });
+    }
+    function relayout() { const w = container.querySelector('.br-wrap'); if (w) w.style.transform = ''; stabilizeStage(); fitBoard(); fitSegLabels(); }
 
     if (window.ResizeObserver) {
       let raf = 0, lastW = -1;
@@ -1685,12 +1819,14 @@
     // navigateur) avec un repli CSS (.br-fs = position:fixed) qui, lui, marche
     // partout (dont iOS). Dans les deux cas fitBoard récupère toute la fenêtre.
     const fsBtn = document.createElement('button');
-    fsBtn.className = 'br-fsbtn'; fsBtn.type = 'button';
+    fsBtn.className = 'br-tool br-fsbtn'; fsBtn.type = 'button';
     fsBtn.title = 'Plein écran'; fsBtn.setAttribute('aria-label', 'Plein écran');
-    fsBtn.textContent = '⛶';
-    container.appendChild(fsBtn);
+    const FS_ON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/></svg>';
+    const FS_OFF = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
+    fsBtn.innerHTML = FS_ON;
+    $('.br-player').appendChild(fsBtn);   // dans la barre de lecture
     const inFs = () => container.classList.contains('br-fs');
-    function paintFsBtn() { const on = inFs(); fsBtn.textContent = on ? '✕' : '⛶'; fsBtn.title = on ? 'Quitter le plein écran' : 'Plein écran'; fsBtn.setAttribute('aria-pressed', on); }
+    function paintFsBtn() { const on = inFs(); fsBtn.innerHTML = on ? FS_OFF : FS_ON; fsBtn.title = on ? 'Quitter le plein écran' : 'Plein écran'; fsBtn.setAttribute('aria-pressed', on); }
     function setFs(on) { container.classList.toggle('br-fs', on); paintFsBtn(); requestAnimationFrame(relayout); }
     function toggleFs() {
       if (!inFs()) {
