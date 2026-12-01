@@ -931,7 +931,14 @@
           flushPendingCombat();   // combat en cours au moment de l'abandon → échange interrompu (bloc équipement + puissance conservés)
           flushAtk(); flushBuf(); flushTransforms();
           const conceded = e.type === 'conceded';
-          const winnerSide = conceded ? (sideOf(e.player) === 'me' ? 'opp' : 'me') : (e.player ? sideOf(e.player) : null);
+          // Vainqueur : le résultat du parser (GAME.result, basé sur les stats
+          // officielles par n° de joueur quand elles existent) fait AUTORITÉ ;
+          // le nom porté par la ligne n'est qu'un repli (ambigu en miroir, et
+          // faussé par un préfixe emoji « 🏳️ » sur les vieux records).
+          const R = GAME.result;
+          const winnerSide = (R && R.draw) ? null
+            : (R && typeof R.iWon === 'boolean') ? (R.iWon ? 'me' : 'opp')
+            : conceded ? (sideOf(e.player) === 'me' ? 'opp' : 'me') : (e.player ? sideOf(e.player) : null);
           const meLife = (!conceded && winnerSide === 'opp') ? 0 : st.life.me;
           const oppLife = (!conceded && winnerSide === 'me') ? 0 : st.life.opp;
           const cause = conceded ? ' · abandon' : (lastAction ? ' · coup fatal : ' + lastAction : '');

@@ -22,7 +22,8 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const SCHEMA_VERSION = 14;  // v14 : NULLE (winner = 0, « Offer/Claim Draw ») → result.draw, ni victoire ni défaite
+  const SCHEMA_VERSION = 15;  // v15 : préfixe emoji retiré de `player` (« 🏳️ X conceded », « 💚 X gained N life ») → bon camp
+                             // v14 : NULLE (winner = 0, « Offer/Claim Draw ») → result.draw, ni victoire ni défaite
   // v13 : partie fantôme du lobby (journal vide + stats d'une autre partie, n° vu sur l'UN OU L'AUTRE camp) → health KO
   // v12 : héros figé → forme de DÉPART (HERO FORMS) plutôt que forme finale des stats
   // v11 : héros figé masqué par un mot courant (« the ») → re-parse LOCAL
@@ -44,7 +45,25 @@
   // Classification d'une ligne de log en événement structuré.
   // (Porté depuis le viewer v3, inchangé sur le fond.)
   // ----------------------------------------------------------
+  // Préfixe décoratif (emoji, sélecteur de variante, ZWJ, espaces) devant le nom
+  // du joueur : le serveur écrit p. ex. « 🏳️ Player 1 conceded the game. »
+  // (NetworkingLibraries.php) ou « 💚 Player 1 gained 3 life » (CoreLogic.php
+  // GainHealth), que le grabber traduit en « 🏳️ <héros> … ». Sans nettoyage,
+  // `player` vaut « 🏳️ <héros> » ≠ myName → camp inversé (vainqueur d'un abandon
+  // inversé dans la Table, PV gagnés attribués à l'adversaire). Un nom de héros
+  // commence toujours par une lettre ou un chiffre.
+  const LEAD_SYMBOLS_RE = /^[^\p{L}\p{N}]+/u;
+  function cleanPlayerName(p) {
+    return typeof p === 'string' ? p.replace(LEAD_SYMBOLS_RE, '').trim() : p;
+  }
+
   function classifyLine(line) {
+    const ev = classifyLineRaw(line);
+    if (ev && typeof ev.player === 'string') ev.player = cleanPlayerName(ev.player);
+    return ev;
+  }
+
+  function classifyLineRaw(line) {
     let m;
     // Règles structurelles prioritaires : ces lignes commencent par un mot-clé
     // ("Resolving", "Processing") et contiennent "played"/"activated" en milieu

@@ -2968,6 +2968,33 @@ console.log('Nulle —');
   eq(dAgg.global.decided, 2, 'nulle : non comptée parmi les parties décidées');
 })();
 
+// ---------- Abandon : préfixe emoji « 🏳️ » devant le nom (partie 3355844) ----------
+console.log('Abandon (préfixe emoji) —');
+(function () {
+  // Serveur : « 🏳️ Player 1 conceded the game. » → grabber : « 🏳️ <héros> … ».
+  // Avant : player = « 🏳️ Dr Mortimer… » ≠ myName → la Table donnait la victoire
+  // à celui qui abandonne. Idem « 💚 Player N gained X life » (GainHealth).
+  eq(Parser.classifyLine('🏳️ Dr Mortimer Blight Of The Pits conceded the game.').player,
+    'Dr Mortimer Blight Of The Pits', 'conceded : préfixe 🏳️ retiré du nom');
+  const lg = Parser.classifyLine('💚 Dr Mortimer Blight Of The Pits gained 3 life');
+  eq(lg.type + ':' + lg.player, 'lifeGained:Dr Mortimer Blight Of The Pits', 'lifeGained : préfixe 💚 retiré du nom');
+  const log = "=== Talishar game 3355844 — test ===\n\n" +
+    "Dr Mortimer Blight Of The Pits's turn 1 has begun.\nDr Mortimer Blight Of The Pits played Sink Below\n" +
+    "Dorinthea Ironsong's turn 1 has begun.\nDorinthea Ironsong played Run Through\n" +
+    "🏳️ Dr Mortimer Blight Of The Pits conceded the game.\nDorinthea Ironsong (Aintnoboon) won! 🎉\n" +
+    "\n=== META ===\nme: Dr Mortimer Blight Of The Pits\n";
+  const rec = Parser.parse(log);
+  eq(rec.result && rec.result.iWon, false, 'abandon : défaite pour celui qui abandonne');
+  const ev = [].concat.apply([], rec.turns.map(t => t.events)).find(e => e.type === 'conceded');
+  eq(ev && ev.player, rec.myName, 'abandon : camp de l\'abandon = moi');
+  const big = BR.buildTimeline(rec).steps.slice(-1)[0].stage.big;
+  assert(/Dorinthea/.test(big) && !/Mortimer/.test(big), 'Table : bannière de fin = vainqueur Dorinthea (obtenu ' + big + ')');
+  // Vieux record (préfixe encore présent) : GAME.result fait autorité dans la Table.
+  ev.player = '🏳️ ' + ev.player;
+  const big2 = BR.buildTimeline(rec).steps.slice(-1)[0].stage.big;
+  assert(/Dorinthea/.test(big2), 'Table : GAME.result prioritaire sur le nom de la ligne (obtenu ' + big2 + ')');
+})();
+
 // ---------- Bilan ----------
 console.log('\n' + passed + ' assertions OK, ' + failed + ' échec(s).');
 process.exit(failed ? 1 : 0);
