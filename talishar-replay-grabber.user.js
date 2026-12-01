@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Talishar Replay Grabber (TEST)
 // @namespace    camille.fab.tools.replay
-// @version      0.1.2
+// @version      0.1.3
 // @description  TEST — sauvegarde chaque partie terminée en replay Talishar, télécharge le zip officiel, le recompresse dans le navigateur (paquet JSON gzip) et l'enregistre sur ton poste, puis libère l'emplacement de replay créé. N'envoie RIEN à Fab-replay pour l'instant.
 // @author       ColinCamille
 // @match        *://talishar.net/*
@@ -37,7 +37,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '0.1.2';
+  const VERSION = '0.1.3';
   const BUNDLE_FORMAT = 'talishar-replay-bundle';
   const BUNDLE_VERSION = 1;
 
@@ -221,7 +221,7 @@
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/gzip' }));
     const a = document.createElement('a');
     a.href = url; a.download = name;
-    document.body.appendChild(a); a.click(); a.remove();
+    document.documentElement.appendChild(a); a.click(); a.remove();   // hors de <body>, que Talishar neutralise
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
   const ko = (n) => Math.round(n / 1024) + ' Ko';
@@ -315,7 +315,11 @@
     css.textContent = '#fab-replay-grabber-test, #fab-replay-grabber-test * { visibility: visible !important; opacity: 1 !important; pointer-events: auto !important; }';
     document.head.appendChild(css);
     box.querySelector('.pz').onclick = () => { lsSet(LS_PAUSED, !lsGet(LS_PAUSED, false)); render(); };
-    document.body.appendChild(box);
+    // Comme le Log Grabber : le widget va sous <html>, pas dans <body> (Talishar masque et rend
+    // non cliquable tout ce qui entoure son appli dans <body>). On l'y remet si la page l'enlève.
+    document.documentElement.appendChild(box);
+    box.style.setProperty('isolation', 'isolate');
+    setInterval(() => { if (box.parentNode !== document.documentElement) document.documentElement.appendChild(box); }, 2000);
     render();
   }
 
