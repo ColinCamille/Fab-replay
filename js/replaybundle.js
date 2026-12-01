@@ -10,7 +10,10 @@
  * des zones (« pièces » par carte) : constantes `*Pieces()` de `Constants.php`.
  *
  * - `turn_<P>-<N>_Gamestate.txt` est écrit par MakeStartTurnBackup() au DÉBUT
- *   du tour N (numéro GLOBAL, celui du marqueur [[TURN_START:N:P]]) de P.
+ *   du tour N de P (= 1er replayState de ce tour, vérifié sur un vrai replay).
+ *   N est un numéro de MANCHE ($currentTurn, celui du marqueur [[TURN_START:N:P]]) :
+ *   les DEUX joueurs ont un tour N (turn_1-3 ET turn_2-3) ; le 1er joueur ouvre en
+ *   tour 0. Clé d'un tour = joueur + N, jamais N seul.
  * - `replayState_<k>.txt` = état après chaque action, dans l'ordre.
  *
  * API (window.ReplayBundle / module.exports) :
@@ -18,6 +21,7 @@
  *   cardNameMap(replayLog)     → { cardId: nom } depuis le journal HTML
  *   decode(paquet)             → { meta, playerID, names, turns[], stepCount, state(k), turnState(n) }
  *   forRecord(paquet)          → pièce jointe compacte pour le record (GAME.replay)
+ *   turnKey(camp, n)           → clé de byTurn ('me#3' / 'opp#3')
  * ============================================================ */
 (function (root) {
   'use strict';
@@ -126,7 +130,8 @@
     return {
       meta, playerID, names, turns, stepCount: steps.length,
       state: i => (steps[i] ? read(steps[i].file) : null),
-      turnState: n => { const t = turns.find(x => x.turn === n); return t ? read(t.file) : null; },
+      // État au début du tour n du joueur `player` (1/2).
+      turnState: (n, player) => { const t = turns.find(x => x.turn === n && x.player === player); return t ? read(t.file) : null; },
       initial: () => read('origGamestate.txt'),
       final: () => (steps.length ? read(steps[steps.length - 1].file) : null)
     };
@@ -142,10 +147,12 @@
     };
   }
 
+  const turnKey = (side, n) => side + '#' + n;
   /**
-   * Pièce jointe pour le record parsé (GAME.replay) : par numéro de tour GLOBAL,
-   * l'état des DEUX camps au début du tour, du point de vue de `playerID`.
-   * { playerID, oppPlace, heroes:{me,opp}, stepCount, byTurn:{ n: { mainSide, me, opp } } }
+   * Pièce jointe pour le record parsé (GAME.replay) : pour chaque tour (camp actif
+   * + numéro de manche), l'état des DEUX camps au début du tour, du point de vue de
+   * `playerID`. { playerID, oppPlace, heroes:{me,opp}, stepCount,
+   * byTurn:{ 'me#3' | 'opp#3': { mainSide, turn, me, opp } } }
    */
   function forRecord(bundle) {
     const d = decode(bundle);
@@ -154,9 +161,10 @@
     const meta = d.meta || {};
     const byTurn = {};
     d.turns.forEach(t => {
-      const st = d.turnState(t.turn);
+      const st = d.turnState(t.turn, t.player);
       if (!st) return;
-      byTurn[t.turn] = { mainSide: t.player === me ? 'me' : 'opp', me: sideView(st, me), opp: sideView(st, opp) };
+      const side = t.player === me ? 'me' : 'opp';
+      byTurn[turnKey(side, t.turn)] = { mainSide: side, turn: t.turn, me: sideView(st, me), opp: sideView(st, opp) };
     });
     return {
       source: 'talishar-replay', playerID: me, oppPlace: opp, stepCount: d.stepCount,
@@ -165,7 +173,7 @@
     };
   }
 
-  const api = { FORMAT, parseState, cardNameMap, decode, forRecord, pitchOfId, guessName, isBundle };
+  const api = { FORMAT, turnKey, parseState, cardNameMap, decode, forRecord, pitchOfId, guessName, isBundle };
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.ReplayBundle = api;
 })(typeof self !== 'undefined' ? self : this);

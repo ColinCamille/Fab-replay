@@ -3127,7 +3127,8 @@ const rbBundle = {
   files: {
     'replayLog.txt': rbLog,
     'turn_1-1_Gamestate.txt': fakeState({ turn: 1, main: 1, p1Hand: ['snatch_red', 'sink_below_blue'], p1Ars: [{ id: 'art_of_war_yellow' }], p2Hand: ['y_red'] }),
-    'turn_2-2_Gamestate.txt': fakeState({ turn: 2, main: 2, p1Hand: ['a_red'], p2Hand: ['y_red', 'z_blue'] }),
+    // Numéro de MANCHE : les deux joueurs ont un tour 1 (vrai format Talishar).
+    'turn_2-1_Gamestate.txt': fakeState({ turn: 1, main: 2, p1Hand: ['a_red'], p2Hand: ['y_red', 'z_blue'] }),
     'replayState_1.txt': fakeState({ turn: 1, main: 1 }), 'replayState_10.txt': fakeState({ turn: 2, main: 2, life: '12 20' }), 'replayState_2.txt': fakeState({ turn: 1, main: 1 })
   }
 };
@@ -3135,9 +3136,10 @@ const rbDec = RB.decode(rbBundle);
 eq(rbDec.stepCount, 3, 'replay : nombre d\'états pas à pas');
 eq(rbDec.final().life[1], 12, 'replay : état final = étape la plus haute (tri numérique)');
 const rbAtt = RB.forRecord(rbBundle);
-eq(rbAtt.byTurn[1].mainSide, 'opp', 'replay : tour de J1 = adversaire quand je suis J2');
-eq(rbAtt.byTurn[1].opp.hand.map(c => c.name).join(','), 'Snatch,Sink Below', 'replay : main adverse au début du tour');
-eq(rbAtt.byTurn[2].me.hand.length, 2, 'replay : ma main au début de mon tour');
+eq(rbAtt.byTurn['opp#1'].mainSide, 'opp', 'replay : tour de J1 = adversaire quand je suis J2');
+eq(rbAtt.byTurn['opp#1'].opp.hand.map(c => c.name).join(','), 'Snatch,Sink Below', 'replay : main adverse au début du tour');
+eq(rbAtt.byTurn['me#1'].me.hand.length, 2, 'replay : même n° de manche, autre joueur → pas de collision');
+eq(rbDec.turnState(1, 2).players[1].hand[0].id, 'a_red', 'replay : état de tour choisi par joueur ET manche');
 eq(rbAtt.heroes.opp, 'Bravo', 'replay : héros adverse');
 eq(RB.forRecord(Object.assign({}, rbBundle, { playerID: null, meta: {} })), null, 'replay : place inconnue → rien (pas de camp inventé)');
 let rbErr = null; try { RB.decode({ format: 'autre' }); } catch (e) { rbErr = e; }
@@ -3154,7 +3156,7 @@ const rbGame = {
       { type: 'played', player: 'Opp', card: 'Art of War', fromArsenal: true },
       { type: 'combatResult', hit: false }
     ] },
-    { player: 'Me', turnNumber: 2, label: 'Me — Tour 2', hand: ['Y', 'Z'], arsenal: [], events: [
+    { player: 'Me', turnNumber: 1, label: 'Me — Tour 1', hand: ['Y', 'Z'], arsenal: [], events: [
       { type: 'played', player: 'Me', card: 'Y' }, { type: 'combatResult', hit: false }
     ] }
   ],
@@ -3164,13 +3166,14 @@ const rbTl = BR.buildTimeline(rbGame);
 const rbBanner = rbTl.steps.find(s => s.stage && s.stage.type === 'banner');
 eq((rbBanner.state.oppHandCards || []).map(c => c.nm).join(','), 'Snatch,Sink Below', 'Table : main adverse réelle à la bannière');
 eq((rbBanner.state.oppArsenalCards || []).map(c => c.nm).join(','), 'Art Of War', 'Table : arsenal adverse réel');
-const rbEnd1 = rbTl.steps.filter(s => s.turn === 'Opp — Tour 1' || /Tour 1/.test(String(s.turn))).pop();
+const rbBanners = rbTl.steps.map((s, k) => (s.stage && s.stage.type === 'banner') ? k : -1).filter(k => k >= 0);
+const rbEnd1 = rbTl.steps[rbBanners[1] - 1];   // dernière étape du tour adverse
 eq(rbEnd1.state.oppHandCards.map(c => c.nm).join(','), 'Sink Below', 'Table : carte jouée retirée de la main adverse');
 eq(rbEnd1.state.oppArsenalCards.length, 0, 'Table : carte jouée depuis l\'arsenal (nom deviné ≈ journal) retirée');
 const rbT2 = rbTl.steps[rbTl.steps.length - 1];
 eq((rbT2.state.oppHandCards || []).map(c => c.nm).join(','), 'A', 'Table : main adverse resynchronisée au tour suivant (J1 = adversaire)');
-const rbNo = BR.buildTimeline(Object.assign({}, rbGame, { replay: { byTurn: { 1: { mainSide: 'me', opp: { hand: [], arsenal: [] } } } } }));
-eq(rbNo.steps[0].state.oppHandCards, null, 'Table : replay incohérent avec le récit (joueur actif) → ignoré');
+const rbNo = BR.buildTimeline(Object.assign({}, rbGame, { replay: { byTurn: { 'me#1': { mainSide: 'me', opp: { hand: [], arsenal: [] } }, 'opp#2': { mainSide: 'opp', opp: { hand: [], arsenal: [] } } } } }));
+eq(rbNo.steps[0].state.oppHandCards, null, 'Table : pas d\'état pour ce camp/tour → main inconnue (dos de carte)');
 
 // ---------- Bilan ----------
 replayGrabberTests().catch(e => { failed++; console.error('  ✗ replay grabber : ' + e.stack); }).then(() => {
