@@ -2968,6 +2968,34 @@ console.log('Nulle —');
   eq(dAgg.global.decided, 2, 'nulle : non comptée parmi les parties décidées');
 })();
 
+// ---------- Grabber de replays (cœur pur : zip Talishar → paquet JSON gzip) ----------
+async function replayGrabberTests() {
+  console.log('Replay grabber —');
+  const RG = require('../talishar-replay-grabber.user.js');
+  const zip = fs.readFileSync(path.join(__dirname, 'fixture-replay.zip'));
+  const entries = await RG.readZip(zip);
+  eq(entries.length, 8, 'zip : 8 fichiers lus (stockés + deflate)');
+  const b = await RG.buildBundle(entries, { endedAt: 1796000100, playerID: 2 });
+  eq(b.format, 'talishar-replay-bundle', 'paquet : format');
+  eq(b.meta && b.meta.p2HeroName, 'Héros Deux', 'paquet : méta lue (UTF-8)');
+  eq(b.playerID, 2, 'paquet : infos ajoutées (playerID)');
+  const names = Object.keys(b.files);
+  assert(!names.some(n => n.endsWith('.gz')), 'paquet : états .gz décompressés et renommés');
+  eq(names.slice(-4).join(','), 'turn_1-1_Gamestate.txt,turn_2-1_Gamestate.txt,replayState_2.txt,replayState_10.txt',
+     'paquet : états de tour puis états pas à pas dans l’ordre numérique');
+  eq(b.files['replayState_10.txt'].split('\r\n')[0], '14 20', 'paquet : contenu d’un état décompressé');
+  assert(b.files['replayLog.txt'].includes('gagné ✓'), 'paquet : journal UTF-8 intact');
+  const gz = await RG.packBundle(b);
+  const back = JSON.parse(new TextDecoder().decode(await RG.gunzip(gz)));
+  eq(back.files['turn_2-1_Gamestate.txt'], b.files['turn_2-1_Gamestate.txt'], 'paquet : aller-retour gzip identique');
+  eq(RG.bundleFileName(b.meta, 0).replace(/\d{8}-\d{4}/, 'D'), 'talishar-replay-D-hero-un-vs-hero-deux-cc.json.gz', 'nom de fichier local');
+  let err = null;
+  try { await RG.readZip(new Uint8Array(100)); } catch (e) { err = e; }
+  assert(err && /zip illisible/.test(err.message), 'zip invalide : erreur explicite');
+}
+
 // ---------- Bilan ----------
-console.log('\n' + passed + ' assertions OK, ' + failed + ' échec(s).');
-process.exit(failed ? 1 : 0);
+replayGrabberTests().catch(e => { failed++; console.error('  ✗ replay grabber : ' + e.stack); }).then(() => {
+  console.log('\n' + passed + ' assertions OK, ' + failed + ' échec(s).');
+  process.exit(failed ? 1 : 0);
+});

@@ -1,0 +1,281 @@
+// ==UserScript==
+// @name         Talishar Replay Grabber (TEST)
+// @namespace    camille.fab.tools.replay
+// @version      0.1.0
+// @description  TEST — sauvegarde chaque partie terminée en replay Talishar, télécharge le zip officiel, le recompresse dans le navigateur (paquet JSON gzip) et l'enregistre sur ton poste, puis libère l'emplacement de replay créé. N'envoie RIEN à Fab-replay pour l'instant.
+// @author       ColinCamille
+// @match        *://talishar.net/*
+// @match        *://www.talishar.net/*
+// @run-at       document-idle
+// @grant        none
+// @downloadURL  https://raw.githubusercontent.com/ColinCamille/Fab-replay/ccr-2cdf59fa-sw8hq4/talishar-replay-grabber.user.js
+// @updateURL    https://raw.githubusercontent.com/ColinCamille/Fab-replay/ccr-2cdf59fa-sw8hq4/talishar-replay-grabber.user.js
+// ==/UserScript==
+
+/* ============================================================
+ * Grabber de REPLAYS (phase de test), indépendant du Log Grabber.
+ * ------------------------------------------------------------
+ * Talishar range chaque partie terminée dans « Parties récentes » (24 h,
+ * compte connecté). Toutes les 90 s (onglet visible), ce script :
+ *   1. lit les parties récentes (APIs/GetRecentGames.php) ;
+ *   2. pour une partie pas encore traitée, la sauvegarde en replay
+ *      (APIs/SaveRecentGame.php — REFUSE si tes emplacements sont pleins ;
+ *      on n'utilise JAMAIS la sauvegarde de fin de partie, qui supprime
+ *      ton plus ancien replay dans ce cas) ;
+ *   3. télécharge le zip (APIs/DownloadReplay.php) ;
+ *   4. le recompresse en un seul paquet JSON gzip (≈ 15× plus petit :
+ *      Talishar compresse chaque état séparément) et l'enregistre ;
+ *   5. supprime UNIQUEMENT le replay qu'il vient de créer
+ *      (APIs/DeleteReplay.php). Un replay que tu as sauvegardé toi-même
+ *      est téléchargé mais jamais supprimé.
+ * Les appels passent par ta session Talishar (comme le site lui-même) :
+ * aucune clé API.
+ *
+ * Le cœur (lecture du zip, paquet, gzip) est PUR et testé en Node
+ * (tests/run.js) ; la partie navigateur ne tourne que sur talishar.net.
+ * ============================================================ */
+(function () {
+  'use strict';
+
+  const VERSION = '0.1.0';
+  const BUNDLE_FORMAT = 'talishar-replay-bundle';
+  const BUNDLE_VERSION = 1;
+
+  // ---------- Cœur pur (Node + navigateur) ----------
+
+  async function streamThrough(u8, stream) {
+    const out = new Response(new Blob([u8]).stream().pipeThrough(stream));
+    return new Uint8Array(await out.arrayBuffer());
+  }
+  const inflateRaw = (u8) => streamThrough(u8, new DecompressionStream('deflate-raw'));
+  const gunzip = (u8) => streamThrough(u8, new DecompressionStream('gzip'));
+  const gzip = (u8) => streamThrough(u8, new CompressionStream('gzip'));
+
+  /** Zip (ArrayBuffer/Uint8Array) → [{name, data: Uint8Array}] ; méthodes 0 (stocké) et 8 (deflate). */
+  async function readZip(buf) {
+    const u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    let eocd = -1;
+    for (let i = u8.length - 22; i >= Math.max(0, u8.length - 22 - 65535); i--) {
+      if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) throw new Error('zip illisible (fin de répertoire absente)');
+    const count = dv.getUint16(eocd + 10, true);
+    let p = dv.getUint32(eocd + 16, true);
+    const dec = new TextDecoder();
+    const entries = [];
+    for (let k = 0; k < count; k++) {
+      if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('zip illisible (répertoire central)');
+      const method = dv.getUint16(p + 10, true);
+      const csize = dv.getUint32(p + 20, true);
+      const nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+      const local = dv.getUint32(p + 42, true);
+      const name = dec.decode(u8.subarray(p + 46, p + 46 + nlen));
+      p += 46 + nlen + xlen + clen;
+      if (name.endsWith('/')) continue;
+      if (dv.getUint32(local, true) !== 0x04034b50) throw new Error('zip illisible (en-tête local de ' + name + ')');
+      const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
+      const raw = u8.subarray(start, start + csize);
+      if (method === 0) entries.push({ name, data: raw.slice() });
+      else if (method === 8) entries.push({ name, data: await inflateRaw(raw) });
+      else throw new Error('zip : méthode de compression ' + method + ' non gérée (' + name + ')');
+    }
+    return entries;
+  }
+
+  // Ordre des fichiers dans le paquet : petits fichiers, puis états de tour,
+  // puis états pas à pas dans l'ordre numérique (états voisins = gzip efficace).
+  function fileRank(name) {
+    let m;
+    if ((m = /^replayState_(\d+)\.txt$/.exec(name))) return [3, +m[1], name];
+    if ((m = /^turn_(\d)-(\d+)_Gamestate\.txt$/.exec(name))) return [2, +m[2] * 10 + +m[1], name];
+    return [1, 0, name];
+  }
+
+  /** Entrées du zip → paquet JSON {format, version, meta, files:{nom: texte}} (états .gz décompressés). */
+  async function buildBundle(entries, extra) {
+    const dec = new TextDecoder();
+    const files = [];
+    for (const e of entries) {
+      let name = e.name, data = e.data;
+      if (name.endsWith('.gz')) { data = await gunzip(data); name = name.slice(0, -3); }
+      files.push([name, dec.decode(data)]);
+    }
+    files.sort((a, b) => {
+      const ra = fileRank(a[0]), rb = fileRank(b[0]);
+      return ra[0] - rb[0] || ra[1] - rb[1] || (ra[2] < rb[2] ? -1 : ra[2] > rb[2] ? 1 : 0);
+    });
+    let meta = null;
+    const metaFile = files.find(f => f[0] === 'replayMetadata.json');
+    if (metaFile) { try { meta = JSON.parse(metaFile[1]); } catch (_) { meta = null; } }
+    return {
+      format: BUNDLE_FORMAT, version: BUNDLE_VERSION, grabberVersion: VERSION,
+      ...(extra || {}), meta, files: Object.fromEntries(files)
+    };
+  }
+
+  /** Paquet → octets gzip. */
+  async function packBundle(bundle) {
+    return gzip(new TextEncoder().encode(JSON.stringify(bundle)));
+  }
+
+  /** Nom du fichier local : date de fin, héros, format. */
+  function bundleFileName(meta, endedAt) {
+    const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'inconnu';
+    const d = new Date((endedAt || (meta && meta.savedAt) || Date.now() / 1000) * 1000);
+    const pad = (n) => String(n).padStart(2, '0');
+    const stamp = d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes());
+    return 'talishar-replay-' + stamp + '-' + slug(meta && meta.p1HeroCardId) + '-vs-' + slug(meta && meta.p2HeroCardId)
+      + '-' + slug(meta && meta.format) + '.json.gz';
+  }
+
+  const Core = { readZip, buildBundle, packBundle, bundleFileName, gunzip, gzip, VERSION };
+  if (typeof module !== 'undefined' && module.exports) { module.exports = Core; return; }
+
+  // ---------- Navigateur (talishar.net) ----------
+
+  const API = 'https://api.talishar.net/game/APIs/';
+  const SWEEP_MS = 90 * 1000;
+  const LS_DONE = 'fabReplayZip_done';      // {token: {at, status}} (borné)
+  const LS_LOG = 'fabReplayZip_log';        // dernières lignes de journal
+  const LS_PAUSED = 'fabReplayZip_paused';
+  const MAX_DONE = 60, MAX_LOG = 30, MAX_TRIES = 3;
+  const tries = {};
+  let busy = false;
+
+  const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* quota partagé avec Talishar : on n'insiste pas */ } };
+
+  function log(msg) {
+    const lines = lsGet(LS_LOG, []);
+    lines.push(new Date().toLocaleTimeString() + ' ' + msg);
+    lsSet(LS_LOG, lines.slice(-MAX_LOG));
+    console.log('[Replay Grabber] ' + msg);
+    render();
+  }
+  function markDone(token, status) {
+    const done = lsGet(LS_DONE, {});
+    done[token] = { at: Date.now(), status };
+    const keys = Object.keys(done).sort((a, b) => done[b].at - done[a].at).slice(0, MAX_DONE);
+    lsSet(LS_DONE, Object.fromEntries(keys.map(k => [k, done[k]])));
+  }
+
+  async function api(path, body) {
+    const opt = { method: body ? 'POST' : 'GET', credentials: 'include' };
+    if (body) { opt.headers = { 'Content-Type': 'application/json' }; opt.body = JSON.stringify(body); }
+    const r = await fetch(API + path, opt);
+    let j = null;
+    try { j = await r.json(); } catch (_) { /* réponse non JSON */ }
+    if (!r.ok || (j && j.error)) throw new Error(path + ' : ' + ((j && j.error) || ('HTTP ' + r.status)));
+    return j || {};
+  }
+  async function downloadZip(replayNumber) {
+    const r = await fetch(API + 'DownloadReplay.php', {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ replayNumber })
+    });
+    if (!r.ok || !(r.headers.get('Content-Type') || '').includes('zip')) {
+      let m = 'HTTP ' + r.status;
+      try { m = (await r.json()).error || m; } catch (_) { /* pas JSON */ }
+      throw new Error('DownloadReplay : ' + m);
+    }
+    return new Uint8Array(await r.arrayBuffer());
+  }
+  function saveLocal(bytes, name) {
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/gzip' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+  const ko = (n) => Math.round(n / 1024) + ' Ko';
+
+  const warnedFull = new Set();
+  async function processGame(g, slotsFull) {
+    const label = (g.p1HeroName || '?') + ' vs ' + (g.p2HeroName || '?') + ' (' + (g.format || '?') + ')';
+    let replayNumber = g.savedReplayNumber, created = false;
+    if (replayNumber == null) {
+      if (slotsFull) {   // on réessaiera au prochain passage (24 h max) ; un seul message par partie
+        if (!warnedFull.has(g.token)) log('⏸ ' + label + ' : tes emplacements de replay sont pleins, rien n’est sauvegardé (libère-en un).');
+        warnedFull.add(g.token);
+        return false;
+      }
+      const s = await api('SaveRecentGame.php', { token: g.token });
+      replayNumber = s.replayNumber; created = true;
+      log('💾 ' + label + ' : sauvegardée en replay n° ' + replayNumber + '.');
+    }
+    try {
+      const zip = await downloadZip(replayNumber);
+      const bundle = await buildBundle(await readZip(zip), { endedAt: g.endedAt || null, playerID: g.playerID || null });
+      const gz = await packBundle(bundle);
+      saveLocal(gz, bundleFileName(bundle.meta, g.endedAt));
+      log('✔ ' + label + ' : zip ' + ko(zip.length) + ' → paquet ' + ko(gz.length) + ' (' + Object.keys(bundle.files).length + ' fichiers).');
+    } finally {
+      if (created) {   // ne supprime QUE le replay créé par ce script
+        try { await api('DeleteReplay.php', { replayNumber }); log('🧹 replay n° ' + replayNumber + ' supprimé de Talishar (emplacement libéré).'); }
+        catch (e) { log('⚠ suppression du replay n° ' + replayNumber + ' impossible : ' + e.message); }
+      }
+    }
+    return true;
+  }
+
+  async function sweep(force) {
+    if (busy || (!force && (document.hidden || lsGet(LS_PAUSED, false)))) return;
+    busy = true;
+    try {
+      const rec = await api('GetRecentGames.php');
+      if (rec.loggedIn === false) { setStatus('non connecté à Talishar'); return; }
+      const done = lsGet(LS_DONE, {});
+      const todo = (rec.games || []).filter(g => g.token && !done[g.token]);
+      setStatus(todo.length ? todo.length + ' partie(s) à traiter' : 'à jour (' + (rec.usedSlots ?? '?') + '/' + (rec.maxSlots ?? '?') + ' emplacements utilisés)');
+      for (const g of todo.sort((a, b) => (a.endedAt || 0) - (b.endedAt || 0))) {
+        try {
+          if (await processGame(g, rec.slotsFull)) markDone(g.token, 'ok');
+        } catch (e) {
+          tries[g.token] = (tries[g.token] || 0) + 1;
+          log('✖ ' + (g.p1HeroName || '?') + ' vs ' + (g.p2HeroName || '?') + ' : ' + e.message + ' (essai ' + tries[g.token] + '/' + MAX_TRIES + ')');
+          if (tries[g.token] >= MAX_TRIES) markDone(g.token, 'échec');
+        }
+      }
+    } catch (e) {
+      setStatus('erreur : ' + e.message);
+    } finally {
+      busy = false;
+    }
+  }
+
+  // ---------- Widget (bas droite, pour ne pas gêner le Log Grabber en bas à gauche) ----------
+  let box = null, statusText = 'démarrage…';
+  function setStatus(s) { statusText = s; render(); }
+  function render() {
+    if (!box) return;
+    const paused = lsGet(LS_PAUSED, false);
+    box.querySelector('.st').textContent = (paused ? '⏸ en pause — ' : '') + statusText;
+    box.querySelector('.lg').textContent = lsGet(LS_LOG, []).slice(-6).join('\n');
+    box.querySelector('.pz').textContent = paused ? 'Reprendre' : 'Pause';
+  }
+  function mount() {
+    box = document.createElement('div');
+    box.style.cssText = 'position:fixed;right:8px;bottom:8px;z-index:2147483646;max-width:340px;font:12px/1.35 system-ui,sans-serif;'
+      + 'background:rgba(20,22,28,.92);color:#e8eaef;border:1px solid #3a3f4b;border-radius:6px;padding:6px 8px;';
+    box.innerHTML = '<div style="display:flex;gap:6px;align-items:center;cursor:pointer" class="hd"><b>🎞 Replay Grabber TEST v' + VERSION + '</b>'
+      + '<span style="margin-left:auto;opacity:.7" class="tg">▾</span></div>'
+      + '<div class="bd"><div class="st" style="margin:4px 0;opacity:.85"></div>'
+      + '<pre class="lg" style="margin:0 0 6px;white-space:pre-wrap;max-height:9em;overflow:auto;font:11px/1.3 ui-monospace,monospace;opacity:.85"></pre>'
+      + '<button class="go">Vérifier maintenant</button> <button class="pz">Pause</button></div>';
+    for (const b of box.querySelectorAll('button')) b.style.cssText = 'font:11px system-ui;padding:2px 6px;cursor:pointer';
+    box.querySelector('.hd').onclick = () => {
+      const bd = box.querySelector('.bd'); const open = bd.style.display !== 'none';
+      bd.style.display = open ? 'none' : ''; box.querySelector('.tg').textContent = open ? '▸' : '▾';
+    };
+    box.querySelector('.go').onclick = () => sweep(true);
+    box.querySelector('.pz').onclick = () => { lsSet(LS_PAUSED, !lsGet(LS_PAUSED, false)); render(); };
+    document.body.appendChild(box);
+    render();
+  }
+
+  mount();
+  setTimeout(() => sweep(false), 5000);
+  setInterval(() => sweep(false), SWEEP_MS);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) sweep(false); });
+})();
