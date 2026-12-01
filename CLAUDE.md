@@ -63,9 +63,9 @@ Supabase `games` (raw = log brut)    ← source de vérité
 | `js/cloud.js` | Couche **Supabase** (auth, `fetchGames`, amis : profils/amitiés/RPC). |
 | `js/db.js`, `js/sync.js` | IndexedDB ; synchro (héritage GitHub, en voie d'extinction). |
 | `talishar-log-grabber.user.js` | Le **grabber** (userscript). Versionné (`@version`), auto-update via `@updateURL`/`@downloadURL` (raw GitHub). |
-| `talishar-replay-grabber.user.js` | **TEST** (branche `ccr-2cdf59fa-sw8hq4`, pas sur `main`) : sauvegarde chaque partie terminée en replay Talishar (`APIs/SaveRecentGame.php`, qui REFUSE si les emplacements sont pleins — jamais la sauvegarde de fin de partie, qui supprime le plus ancien replay), télécharge le zip officiel (`DownloadReplay.php` : états complets des deux joueurs à chaque action), le recompresse en paquet JSON gzip (~10× plus petit) enregistré sur le poste, puis supprime UNIQUEMENT le replay qu'il a créé. N'envoie rien à Supabase pour l'instant. Cœur pur (`readZip`, `buildBundle`, `packBundle`) testé dans `tests/run.js` (fixture synthétique `tests/fixture-replay.zip`). |
+| `talishar-replay-grabber.user.js` | **TEST** (branche `ccr-2cdf59fa-sw8hq4`, pas sur `main`) : sauvegarde chaque partie terminée en replay Talishar (`APIs/SaveRecentGame.php`, qui REFUSE si les emplacements sont pleins — jamais la sauvegarde de fin de partie, qui supprime le plus ancien replay), télécharge le zip officiel (`DownloadReplay.php` : états complets des deux joueurs à chaque action), le recompresse en paquet JSON gzip (~10× plus petit), l'envoie à `ingest-replay` avec le code d'appairage du Log Grabber (`localStorage.tlg_sb_token`), puis supprime UNIQUEMENT le replay qu'il a créé. Envoi raté → réessai au passage suivant (copie dans l'IndexedDB de talishar.net) ; sans appairage → téléchargement local. Widget monté sous `<html>` (Talishar neutralise ce qui entoure son appli dans `<body>`). Cœur pur (`readZip`, `buildBundle`, `packBundle`) testé dans `tests/run.js` (fixture synthétique `tests/fixture-replay.zip`). |
 | `supabase/migrations/*.sql` | Schéma + RLS (voir §5). |
-| `supabase/functions/{ingest,delete-account,game-read}/` | Edge Functions Deno. `ingest` = point d'entrée du grabber (auth par device_token, service_role). `game-read` = lecture SEULE des parties pour les sessions Claude (jeton `GAME_READ_TOKEN`, hash dans `game_read_tokens`). |
+| `supabase/functions/{ingest,ingest-replay,delete-account,game-read}/` | Edge Functions Deno. `ingest` = point d'entrée du grabber (auth par device_token, service_role). `ingest-replay` = point d'entrée du grabber de replays (en-tête `x-device-token`, corps = paquet gzip) → bucket privé `replays` + table `replays`. `delete-account` efface aussi les fichiers de replay. `game-read` = lecture SEULE des parties pour les sessions Claude (jeton `GAME_READ_TOKEN`, hash dans `game_read_tokens`). |
 | *(méta FaB Insights)* | **Migré dans le dépôt privé `ColinCamille/fab-insights`** : collecte nocturne (bucket privé `meta-games`), skill `fab-top-lists`, Edge Functions `meta-read`/`report-read`. **Les migrations SQL correspondantes (bucket, `meta_read_tokens`) restent ICI** (un seul historique de migrations pour le projet Supabase). |
 | `tests/run.js` | Suite de tests Node (assertions maison). `npm test`. |
 
@@ -83,6 +83,13 @@ des parties d'un **ami accepté**).
   ⚠️ Comme la lecture amis s'ajoute en OR, **`fetchGames()` filtre EXPLICITEMENT
   `.eq('user_id', currentUser.id)`** — sinon les parties d'amis se mélangeraient
   aux tiennes.
+- **`replays`** (+ bucket privé `replays`, fichiers `<user_id>/<game_guid>.json.gz`) — replays
+  officiels Talishar envoyés par `ingest-replay`. Colonnes : `user_id`, `game_guid` (unique par
+  utilisateur), `game_id` (rattachement à `games` : même joueur, même héros, début Fab-replay dans
+  l'heure avant la fin du replay — sinon null), `player_id` (ma place 1/2), `p1_hero`, `p2_hero`,
+  `format`, `ended_at`, `state_count`, `size_bytes`, `storage_path`. RLS : lecture/suppression des
+  siens (table et fichiers) ; écriture par la fonction seule (service_role). Migration
+  `20261201142331_replays.sql`.
 - **`device_tokens`** — appairage du grabber : `token`, `user_id`, `label`,
   `last_used_at`. Le grabber envoie le token à `ingest` ; la fonction (service_role)
   résout `user_id` puis upsert dans `games`.

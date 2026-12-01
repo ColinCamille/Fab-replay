@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Talishar Replay Grabber (TEST)
 // @namespace    camille.fab.tools.replay
-// @version      0.1.4
-// @description  TEST — sauvegarde chaque partie terminée en replay Talishar, télécharge le zip officiel, le recompresse dans le navigateur (paquet JSON gzip) et l'enregistre sur ton poste, puis libère l'emplacement de replay créé. N'envoie RIEN à Fab-replay pour l'instant.
+// @version      0.2.0
+// @description  TEST — sauvegarde chaque partie terminée en replay Talishar, télécharge le zip officiel, le recompresse dans le navigateur (paquet JSON gzip) et l'envoie à ton compte Fab-replay (code d'appairage du Log Grabber), puis libère l'emplacement de replay créé.
 // @author       ColinCamille
 // @match        *://talishar.net/*
 // @match        *://www.talishar.net/*
@@ -23,8 +23,11 @@
  *      on n'utilise JAMAIS la sauvegarde de fin de partie, qui supprime
  *      ton plus ancien replay dans ce cas) ;
  *   3. télécharge le zip (APIs/DownloadReplay.php) ;
- *   4. le recompresse en un seul paquet JSON gzip (≈ 15× plus petit :
- *      Talishar compresse chaque état séparément) et l'enregistre ;
+ *   4. le recompresse en un seul paquet JSON gzip (≈ 10× plus petit :
+ *      Talishar compresse chaque état séparément) et l'envoie à ton compte
+ *      Fab-replay (Edge Function ingest-replay, avec le code d'appairage du
+ *      Log Grabber) ; un envoi raté est réessayé au passage suivant, et sans
+ *      appairage le paquet est téléchargé sur le poste ;
  *   5. supprime UNIQUEMENT le replay qu'il vient de créer
  *      (APIs/DeleteReplay.php). Un replay que tu as sauvegardé toi-même
  *      est téléchargé mais jamais supprimé.
@@ -37,7 +40,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '0.1.4';
+  const VERSION = '0.2.0';
   const BUNDLE_FORMAT = 'talishar-replay-bundle';
   const BUNDLE_VERSION = 1;
 
@@ -184,7 +187,7 @@
   // Les derniers paquets restent aussi dans le navigateur (IndexedDB de talishar.net, quota distinct
   // du localStorage partagé avec Talishar) : le bouton ⬇ les télécharge par un vrai clic, au cas où le
   // navigateur bloque le téléchargement automatique (Firefox).
-  const IDB_NAME = 'fabReplayGrabber', IDB_STORE = 'bundles', KEEP = 5;
+  const IDB_NAME = 'fabReplayGrabber', IDB_STORE = 'bundles', KEEP = 10;
   // Ouvre la base et crée le magasin s'il manque (une base vide a pu être créée par ailleurs,
   // ex. un diagnostic en console) : on remonte alors la version pour déclencher la création.
   function idb(version) {
@@ -210,16 +213,43 @@
       rq.onsuccess = () => ok(rq.result.sort((a, b) => b.at - a.at)); rq.onerror = () => ko(rq.error);
     });
   }
-  async function keepBundle(name, bytes) {
+  async function keepBundle(rec) {   // rec = {name, label, bytes, uploaded}
     try {
-      const db = await idb(), old = (await idbAll()).slice(KEEP - 1);
+      const db = await idb(), old = (await idbAll()).filter(o => o.name !== rec.name).slice(KEEP - 1);
       await new Promise((ok, ko) => {
         const tx = db.transaction(IDB_STORE, 'readwrite'), st = tx.objectStore(IDB_STORE);
-        st.put({ name, at: Date.now(), bytes });
+        st.put({ at: Date.now(), ...rec });
         for (const o of old) st.delete(o.name);
         tx.oncomplete = ok; tx.onerror = () => ko(tx.error);
       });
     } catch (e) { log('⚠ copie locale impossible : ' + e.message); }
+  }
+
+  // ---------- Envoi à Fab-replay ----------
+  const SB_INGEST_REPLAY = 'https://alzldgpopmhxnlxafsrl.supabase.co/functions/v1/ingest-replay';
+  // Même code d'appairage que le Log Grabber (clé tlg_sb_token du localStorage de talishar.net).
+  const deviceToken = () => { try { return localStorage.getItem('tlg_sb_token') || ''; } catch (_) { return ''; } };
+  async function uploadBundle(gz) {
+    const r = await fetch(SB_INGEST_REPLAY, {
+      method: 'POST', headers: { 'Content-Type': 'application/gzip', 'x-device-token': deviceToken() }, body: gz
+    });
+    let j = {};
+    try { j = await r.json(); } catch (_) { /* pas JSON */ }
+    if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    return j;
+  }
+  async function sendKept(rec) {
+    const j = await uploadBundle(rec.bytes);
+    await keepBundle({ ...rec, uploaded: true });
+    log('☁ ' + rec.label + ' : envoyée à Fab-replay' + (j.game_id ? ' (rattachée à ta partie n° ' + j.game_id + ').' : ' (pas encore rattachée à une partie captée).'));
+  }
+  // Paquets gardés mais pas encore envoyés (envoi raté, ou capturés par une version sans envoi).
+  async function retryPending() {
+    if (!deviceToken()) return;
+    for (const rec of (await idbAll().catch(() => [])).filter(r => r.uploaded !== true)) {
+      try { await sendKept({ ...rec, label: rec.label || rec.name }); }
+      catch (e) { log('⚠ ' + (rec.label || rec.name) + ' : envoi à Fab-replay impossible (' + e.message + '), nouvel essai au prochain passage.'); }
+    }
   }
   async function downloadKept() {
     const all = await idbAll().catch(() => []);
@@ -255,10 +285,16 @@
       const zip = await downloadZip(replayNumber);
       const bundle = await buildBundle(await readZip(zip), { endedAt: g.endedAt || null, playerID: g.playerID || null });
       const gz = await packBundle(bundle);
-      const fname = bundleFileName(bundle.meta, g.endedAt);
-      await keepBundle(fname, gz);
-      saveLocal(gz, fname);
+      const rec = { name: bundleFileName(bundle.meta, g.endedAt), label, bytes: gz, uploaded: false };
       log('✔ ' + label + ' : zip ' + ko(zip.length) + ' → paquet ' + ko(gz.length) + ' (' + Object.keys(bundle.files).length + ' fichiers).');
+      await keepBundle(rec);
+      if (!deviceToken()) {
+        saveLocal(gz, rec.name);
+        log('⬇ ' + label + ' : téléchargée sur ton poste — Log Grabber non appairé à ton compte Fab-replay, rien envoyé.');
+      } else {
+        try { await sendKept(rec); }
+        catch (e) { log('⚠ ' + label + ' : envoi à Fab-replay impossible (' + e.message + '), nouvel essai au prochain passage.'); }
+      }
     } finally {
       if (created) {   // ne supprime QUE le replay créé par ce script
         try { await api('DeleteReplay.php', { replayNumber }); log('🧹 replay n° ' + replayNumber + ' supprimé de Talishar (emplacement libéré).'); }
@@ -272,6 +308,7 @@
     if (busy || (!force && (document.hidden || lsGet(LS_PAUSED, false)))) return;
     busy = true;
     try {
+      await retryPending();
       const rec = await api('GetRecentGames.php');
       if (rec.loggedIn === false) { setStatus('non connecté à Talishar'); return; }
       const done = lsGet(LS_DONE, {});
