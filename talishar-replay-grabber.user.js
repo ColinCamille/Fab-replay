@@ -1,15 +1,15 @@
 // ==UserScript==
 // @name         Talishar Replay Grabber (TEST)
 // @namespace    camille.fab.tools.replay
-// @version      0.2.0
+// @version      0.2.1
 // @description  TEST — sauvegarde chaque partie terminée en replay Talishar, télécharge le zip officiel, le recompresse dans le navigateur (paquet JSON gzip) et l'envoie à ton compte Fab-replay (code d'appairage du Log Grabber), puis libère l'emplacement de replay créé.
 // @author       ColinCamille
 // @match        *://talishar.net/*
 // @match        *://www.talishar.net/*
 // @run-at       document-idle
 // @grant        none
-// @downloadURL  https://raw.githubusercontent.com/ColinCamille/Fab-replay/ccr-2cdf59fa-sw8hq4/talishar-replay-grabber.user.js
-// @updateURL    https://raw.githubusercontent.com/ColinCamille/Fab-replay/ccr-2cdf59fa-sw8hq4/talishar-replay-grabber.user.js
+// @downloadURL  https://raw.githubusercontent.com/ColinCamille/Fab-replay/main/talishar-replay-grabber.user.js
+// @updateURL    https://raw.githubusercontent.com/ColinCamille/Fab-replay/main/talishar-replay-grabber.user.js
 // ==/UserScript==
 
 /* ============================================================
@@ -40,7 +40,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '0.2.0';
+  const VERSION = '0.2.1';
   const BUNDLE_FORMAT = 'talishar-replay-bundle';
   const BUNDLE_VERSION = 1;
 
