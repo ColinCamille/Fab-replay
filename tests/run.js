@@ -3151,7 +3151,7 @@ const rbGame = {
   players: { me: { hero: 'Arakni', equipment: {} }, opp: { hero: 'Bravo', equipment: {} } },
   lifeSeries: { me: [20, 20], opp: [20, 20] },
   turns: [
-    { player: 'Opp', turnNumber: 1, label: 'Opp — Tour 1', hand: ['Y'], arsenal: [], events: [
+    { player: 'Opp', turnNumber: 1, label: 'Opp — Tour 1', hand: ['Y'], arsenal: [], oppArsenalCount: 0, events: [
       { type: 'played', player: 'Opp', card: 'Snatch' },
       { type: 'played', player: 'Opp', card: 'Art of War', fromArsenal: true },
       { type: 'combatResult', hit: false }
@@ -3166,6 +3166,7 @@ const rbTl = BR.buildTimeline(rbGame);
 const rbBanner = rbTl.steps.find(s => s.stage && s.stage.type === 'banner');
 eq((rbBanner.state.oppHandCards || []).map(c => c.nm).join(','), 'Snatch,Sink Below', 'Table : main adverse réelle à la bannière');
 eq((rbBanner.state.oppArsenalCards || []).map(c => c.nm).join(','), 'Art Of War', 'Table : arsenal adverse réel');
+eq(rbBanner.state.oppArsenalCount, 1, 'Table : compteur d\'arsenal adverse = replay (pas écrasé par le log)');
 const rbBanners = rbTl.steps.map((s, k) => (s.stage && s.stage.type === 'banner') ? k : -1).filter(k => k >= 0);
 const rbEnd1 = rbTl.steps[rbBanners[1] - 1];   // dernière étape du tour adverse
 eq(rbEnd1.state.oppHandCards.map(c => c.nm).join(','), 'Sink Below', 'Table : carte jouée retirée de la main adverse');

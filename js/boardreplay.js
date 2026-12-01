@@ -441,7 +441,9 @@
       //  · compte capté par le grabber (playerTwo.Arsenal) si disponible → fiable ;
       //  · sinon (vieux logs) inféré : si l'adversaire joue « depuis l'arsenal » ce
       //    tour, il en avait forcément une → on l'affiche jusqu'à ce qu'il la joue.
-      if (t.oppArsenalCount != null) {
+      if (rtOk) {
+        // Replay : arsenal adverse exact (déjà posé ci-dessus) → prioritaire.
+      } else if (t.oppArsenalCount != null) {
         st.oppArsenalCount = t.oppArsenalCount;
       } else {
         const oppFromArsenal = (t.events || []).some(e => e.type === 'played' && e.fromArsenal && e.player && e.player !== MY);
