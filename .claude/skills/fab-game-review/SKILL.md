@@ -20,8 +20,11 @@ des impressions : chaque recommandation est chiffrée.
   ```
   Puis lire `game.txt` par blocs (`grep -n '^=== '` pour les repérer) : (1) le
   **journal** (début → HAND SNAPSHOTS), (2) les **snapshots** (→ COMBAT CHAIN),
-  (3) **COMBAT CHAIN**. Le `RAW CHATLOG` est rarement utile. Filtres `hero`/`opp`
-  larges (« Marlynn », pas « Marilyn »).
+  (3) **COMBAT CHAIN**, (4) **`REPLAY SUMMARY`** s'il est présent (dernier bloc,
+  cf. §2 bis). Le `RAW CHATLOG` est rarement utile. Filtres `hero`/`opp`
+  larges (« Marlynn », pas « Marilyn »). La liste indique `has_replay`.
+  Options de `game-read` : `&deck=N` (cartes du dessus du deck par tour, défaut 5),
+  `&replay=0` (sans le résumé).
 - Repli si `GAME_READ_TOKEN` absent : `execute_sql` sur `games` (demande confirmation).
 
 ## 2. Données utiles dans le log (grabber)
@@ -33,7 +36,33 @@ des impressions : chaque recommandation est chiffrée.
   `LIFE SNAPSHOTS` (PV + taille de deck), `META` (équipement de départ).
 - `COMBAT CHAIN` : puissance/défense **effectives** et mots-clés (overpower, go again,
   wager) de chaque maillon — fait autorité.
-- On ne voit **jamais** la main adverse : raisonner sur ce qu'elle a montré.
+- Sans replay, on ne voit **jamais** la main adverse : raisonner sur ce qu'elle a montré.
+
+## 2 bis. Bloc `REPLAY SUMMARY` (replay officiel Talishar, si dispo)
+
+Tiré de l'état complet du jeu (`js/replaybundle.js`, `summaryText`). `MOI`/`ADV`
+déjà résolus depuis la place de Camille.
+- `--- Tour N de MOI|ADV ---` puis l'état des deux camps **au début du tour** : PV,
+  deck/cimetière/banni/soul, **main**, **arsenal** (`↓caché` = face cachée),
+  **équipement** (`[Slot]`, `{utilisé, détruit, déf -1, compteurs}`), permanents
+  (`en jeu`), **dessus du deck** (1ʳᵉ = prochaine pioche).
+- Lignes `k.` : une par action qui change quelque chose (`main −X` = jouée,
+  pitchée ou bloquée ; `pitch +X` ; `cimetière +X` ; `arsenal +X` ; `PV a→b` ;
+  équipement utilisé/détruit). Croiser avec le journal pour savoir **quoi** (attaque,
+  blocage, pitch).
+- Fait **autorité** sur les snapshots du grabber pour les mains/arsenal/PV ; le
+  journal et `COMBAT CHAIN` restent la référence pour puissance/défense effectives.
+
+**Règle d'or — deux niveaux d'information, jamais mélangés :**
+1. **Ce que Camille savait** (sa main, son arsenal, son deck *non* connu, ce que
+   l'adversaire a montré : cartes jouées, arsenal face visible, taille de main,
+   cimetière) → seule base pour **juger** une décision (colonne « Meilleure ligne »).
+2. **Info cachée** (main et arsenal face cachée adverses, ses pioches à venir, les
+   tiennes) → uniquement pour **expliquer** ce qui s'est passé, chiffrer la
+   **meilleure ligne a posteriori**, et repérer les **lectures à apprendre**
+   (« il gardait toujours une réaction de défense en arsenal », « 2 bleues en main
+   = il ne pouvait pas payer X »). Ne jamais reprocher une décision qui n'était
+   meilleure qu'en connaissant l'info cachée ; la signaler comme « a posteriori ».
 
 ## 3. Textes de cartes (ne jamais deviner)
 
@@ -96,25 +125,36 @@ des impressions : chaque recommandation est chiffrée.
 
 ## 5. Déroulé de l'analyse
 
-Pour **chaque tour** (les deux joueurs), à partir des snapshots :
+Pour **chaque tour** (les deux joueurs), à partir des snapshots (ou du
+`REPLAY SUMMARY`, prioritaire) :
 1. État : PV des deux camps, **ta main + arsenal**, équipement restant (durabilité),
-   soul, tokens, menace adverse (puissance, overpower, on-hit).
+   soul, tokens, menace adverse (puissance, overpower, on-hit). Avec replay, noter
+   à part la main/arsenal adverses réels (info cachée).
 2. Lister les **lignes possibles** (blocages, charges, séquences d'attaque, pitch),
    en vérifiant les coûts, go again, conditions (« si tu as chargé ce tour »…) et
    qu'une carte d'arsenal proposée en défense a bien Ambush ou est une réaction de défense.
 3. Chiffrer chaque ligne avec le barème (sur le cycle défense → attaque).
 4. Comparer à la ligne **jouée** (reconstituée depuis le journal ; attention aux
-   `undo`).
+   `undo` — le replay n'en garde que le résultat).
+5. Avec replay : refaire le calcul **a posteriori** avec la vraie main adverse
+   (ses blocs/réactions réels possibles) et ses pioches ; si la meilleure ligne
+   change, c'est une **lecture** à apprendre, pas une erreur.
 
 ## 6. Format de sortie
 
 1. Une phrase de verdict (écart total, où la partie s'est perdue).
 2. **Tableau** : `Tour | Ta main (+ars.) | Ta ligne | Val. | Meilleure ligne | Val. | Écart`
-   (couleurs R/J/B ; ✓ quand c'est optimal ou forcé).
+   (couleurs R/J/B ; ✓ quand c'est optimal ou forcé). « Meilleure ligne » = sur
+   l'info **disponible** seulement. Avec replay, ajouter une colonne
+   `Main adv. (caché)`.
 3. Les 2–4 erreurs principales, de la plus coûteuse à la moins coûteuse, chacune
    avec le calcul et la **leçon réutilisable**.
-4. Hypothèses / textes non trouvés.
-5. Proposer de creuser un tour en mode exercice (« voici ta main, que joues-tu ? »).
+4. Avec replay : **« Ce qui était caché »** — 2–3 points max : ce que l'adversaire
+   avait vraiment aux moments clés, la meilleure ligne a posteriori et son écart, et
+   la **lecture à retenir** (signe visible qui aurait permis de le deviner). Toujours
+   étiqueté « a posteriori », séparé des erreurs du point 3.
+5. Hypothèses / textes non trouvés.
+6. Proposer de creuser un tour en mode exercice (« voici ta main, que joues-tu ? »).
 
 Camille peut contester un calcul ou une règle : si c'est juste, **corriger** et
 ajouter la règle à la §4 de ce skill (et au §13 de `CLAUDE.md`).

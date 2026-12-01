@@ -22,6 +22,7 @@
  *   decode(paquet)             → { meta, playerID, names, turns[], stepCount, state(k), turnState(n) }
  *   forRecord(paquet)          → pièce jointe compacte pour le record (GAME.replay)
  *   turnKey(camp, n)           → clé de byTurn ('me#3' / 'opp#3')
+ *   summaryText(paquet, opts?) → résumé TEXTE compact pour l'analyse (game-read)
  * ============================================================ */
 (function (root) {
   'use strict';
@@ -78,7 +79,8 @@
       deck: ids('deck'),   // ordre de pioche (identifiants seuls : léger)
       // Personnage/équipement : statut 2 = prêt, 1 = utilisé, 0 = détruit ; pièce 15 = emplacement.
       character: z('character').map(p => Object.assign(card(p[0], names), {
-        status: +p[1], counters: +p[2] || 0, destroyed: p[1] === '0', slot: p[15] && p[15] !== '-' ? p[15] : null
+        status: +p[1], counters: +p[2] || 0, powerCounters: +p[3] || 0, defCounters: +p[4] || 0,
+        destroyed: p[1] === '0', slot: p[15] && p[15] !== '-' ? p[15] : null
       })),
       arsenal: z('arsenal').map(p => Object.assign(card(p[0], names), { faceUp: p[1] === 'UP' })),
       items: ids('items').map(id => card(id, names)),
@@ -173,7 +175,130 @@
     };
   }
 
-  const api = { FORMAT, turnKey, parseState, cardNameMap, decode, forRecord, pitchOfId, guessName, isBundle };
+  // ---------- Résumé compact pour l'analyse (Edge Function game-read) ----------
+  // Le paquet brut pèse jusqu'à ~20 Mo : on n'en garde que ce qui sert à juger les
+  // décisions. Pour chaque tour : état complet des deux camps au DÉBUT du tour
+  // (PV, main, arsenal face cachée comprise, équipement + compteurs, permanents,
+  // soul, dessus du deck), puis une ligne par action qui change quelque chose
+  // (cartes qui quittent/entrent en main, arsenal, pitch, cimetière, banni, PV,
+  // équipement utilisé/détruit/compteurs). Texte et non JSON : c'est un LLM qui lit.
+  const COLOR = { 1: 'R', 2: 'J', 3: 'B' };
+  const lbl = c => c.name + (COLOR[c.pitch] ? ' (' + COLOR[c.pitch] + ')' : '');
+  const list = cs => (cs.length ? cs.map(lbl).join(', ') : '—');
+  function equipLbl(c) {
+    const bits = [];
+    if (c.destroyed) bits.push('détruit');
+    else if (c.status === 1) bits.push('utilisé');
+    if (c.defCounters) bits.push('déf ' + (c.defCounters > 0 ? '+' : '') + c.defCounters);
+    if (c.powerCounters) bits.push('puiss ' + (c.powerCounters > 0 ? '+' : '') + c.powerCounters);
+    if (c.counters) bits.push(c.counters + ' compteur(s)');
+    return c.name + (c.slot ? ' [' + c.slot + ']' : '') + (bits.length ? ' {' + bits.join(', ') + '}' : '');
+  }
+  function sideLines(st, place, tag, deckTop, names) {
+    const p = st.players[place];
+    const ars = p.arsenal.map(c => lbl(c) + (c.faceUp ? '' : ' ↓caché'));
+    const perm = [].concat(p.items, p.auras, p.allies, p.permanents);
+    const out = [
+      tag + ' PV ' + st.life[place] + ' · deck ' + p.deckCount + ' · cimetière ' + p.discard.length + ' · banni ' + p.banish.length + ' · soul ' + p.soul.length,
+      '  main : ' + list(p.hand),
+      '  arsenal : ' + (ars.length ? ars.join(', ') : '—'),
+      '  équipement : ' + (p.character.length > 1 ? p.character.slice(1).map(equipLbl).join(' ; ') : '—')
+    ];
+    if (perm.length) out.push('  en jeu : ' + list(perm));
+    if (p.soul.length) out.push('  soul : ' + list(p.soul));
+    if (deckTop > 0 && p.deck.length) out.push('  dessus du deck : ' + p.deck.slice(0, deckTop).map(id => lbl(card(id, names))).join(', '));
+    return out;
+  }
+  // Différence multiensemble d'identifiants : ce qui est dans a et pas dans b.
+  function minus(a, b) {
+    const n = {};
+    b.forEach(c => { n[c.id] = (n[c.id] || 0) + 1; });
+    return a.filter(c => (n[c.id] ? (n[c.id]--, false) : true));
+  }
+  function sideDiff(a, b, place) {
+    const pa = a.players[place], pb = b.players[place], out = [];
+    const zone = (k, nom) => {
+      const lost = minus(pa[k], pb[k]), got = minus(pb[k], pa[k]);
+      if (lost.length) out.push(nom + ' −' + list(lost));
+      if (got.length) out.push(nom + ' +' + list(got));
+    };
+    zone('hand', 'main'); zone('arsenal', 'arsenal'); zone('pitch', 'pitch');
+    zone('discard', 'cimetière'); zone('banish', 'banni'); zone('soul', 'soul');
+    const permA = [].concat(pa.items, pa.auras, pa.allies, pa.permanents);
+    const permB = [].concat(pb.items, pb.auras, pb.allies, pb.permanents);
+    const pl = minus(permA, permB), pg = minus(permB, permA);
+    if (pl.length) out.push('en jeu −' + list(pl));
+    if (pg.length) out.push('en jeu +' + list(pg));
+    pb.character.forEach((c, i) => {
+      const o = pa.character[i];
+      if (!o || o.id !== c.id || i === 0) return;
+      if (c.destroyed && !o.destroyed) out.push(c.name + ' détruit');
+      else if (c.status === 1 && o.status === 2) out.push(c.name + ' utilisé');
+      if (c.defCounters !== o.defCounters) out.push(c.name + ' déf ' + o.defCounters + '→' + c.defCounters);
+      if (c.counters !== o.counters) out.push(c.name + ' compteurs ' + o.counters + '→' + c.counters);
+    });
+    if (a.life[place] !== b.life[place]) out.push('PV ' + a.life[place] + '→' + b.life[place]);
+    return out;
+  }
+
+  /**
+   * Résumé texte (bloc `=== REPLAY SUMMARY ===`). opts.deckTop = cartes du dessus
+   * du deck montrées par tour (défaut 5) ; opts.maxSteps = garde-fou du nombre de
+   * lignes d'action (défaut 1500).
+   */
+  function summaryText(bundle, opts) {
+    opts = opts || {};
+    const deckTop = opts.deckTop == null ? 5 : opts.deckTop;
+    const maxSteps = opts.maxSteps || 1500;
+    const d = decode(bundle);
+    const me = d.playerID, opp = me === 1 ? 2 : me === 2 ? 1 : null;
+    if (!opp) return '';
+    const meta = d.meta || {};
+    const side = pl => (pl === me ? 'MOI' : 'ADV');
+    const L = [
+      '=== REPLAY SUMMARY ===',
+      '# Replay officiel Talishar (info COMPLÈTE, y compris cachée). MOI = J' + me + ' (' + (meta['p' + me + 'HeroName'] || '?') + '), ADV = J' + opp + ' (' + (meta['p' + opp + 'HeroName'] || '?') + ').',
+      '# Couleurs R/J/B. « ↓caché » = face cachée. Dessus du deck : 1ʳᵉ = prochaine pioche.',
+      '# Pour juger une décision de MOI : n\'utiliser que MA main/arsenal et ce qui est visible. Main/arsenal/deck ADV = info cachée (a posteriori).',
+      '# Lignes « k. » = état après l\'action k : seules les zones qui changent.'
+    ];
+    // États pas à pas groupés par tour (camp actif + n° de manche).
+    let prev = null, prevKey = null, shown = 0, cut = 0;
+    const turnHeader = (s, key) => {
+      L.push('');
+      L.push('--- Tour ' + s.turn + ' de ' + side(s.mainPlayer) + ' ---');
+      const t = d.turnState(s.turn, s.mainPlayer);
+      const base = t || s;
+      L.push(...sideLines(base, me, 'MOI', deckTop, d.names));
+      L.push(...sideLines(base, opp, 'ADV', deckTop, d.names));
+      return t || s;
+    };
+    for (let k = 0; k < d.stepCount; k++) {
+      const s = d.state(k);
+      if (!s) continue;
+      const key = s.mainPlayer + '#' + s.turn;
+      if (key !== prevKey) { const base = turnHeader(s, key); prevKey = key; prev = base === s ? s : base; }
+      if (prev && prev !== s) {
+        const parts = [];
+        const dm = sideDiff(prev, s, me), da = sideDiff(prev, s, opp);
+        if (dm.length) parts.push('MOI ' + dm.join(' ; '));
+        if (da.length) parts.push('ADV ' + da.join(' ; '));
+        if (parts.length) {
+          if (shown < maxSteps) { L.push('  ' + (k + 1) + '. ' + parts.join(' | ')); shown++; } else cut++;
+        }
+      }
+      prev = s;
+    }
+    const fin = d.final();
+    if (fin) {
+      L.push('');
+      L.push('--- Fin : PV MOI ' + fin.life[me] + ' · ADV ' + fin.life[opp] + (fin.winner ? ' · vainqueur ' + side(fin.winner) : '') + ' ---');
+    }
+    if (cut) L.push('# (' + cut + ' lignes d\'action coupées : limite ' + maxSteps + ')');
+    return L.join('\n') + '\n';
+  }
+
+  const api = { FORMAT, turnKey, parseState, cardNameMap, decode, forRecord, summaryText, pitchOfId, guessName, isBundle };
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.ReplayBundle = api;
 })(typeof self !== 'undefined' ? self : this);

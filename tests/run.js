@@ -3142,6 +3142,38 @@ eq(rbAtt.byTurn['me#1'].me.hand.length, 2, 'replay : même n° de manche, autre 
 eq(rbDec.turnState(1, 2).players[1].hand[0].id, 'a_red', 'replay : état de tour choisi par joueur ET manche');
 eq(rbAtt.heroes.opp, 'Bravo', 'replay : héros adverse');
 eq(RB.forRecord(Object.assign({}, rbBundle, { playerID: null, meta: {} })), null, 'replay : place inconnue → rien (pas de camp inventé)');
+// Résumé compact pour game-read (texte, info cachée comprise).
+const rbSumBundle = {
+  format: 'talishar-replay-bundle', version: 1, playerID: 1,
+  meta: { p1HeroName: 'Bravo', p2HeroName: 'Arakni' },
+  files: {
+    'replayLog.txt': rbLog,
+    'turn_1-1_Gamestate.txt': fakeState({ turn: 1, main: 1, p1Hand: ['snatch_red', 'sink_below_blue'], p1Deck: ['a_red', 'b_yellow', 'c_blue'],
+      p1Char: [{ id: 'bravo', status: 2 }, { id: 'nullrune_hood', status: 2, slot: 'Head' }], p2Hand: ['y_red'], p2Ars: [{ id: 'art_of_war_yellow' }] }),
+    'replayState_1.txt': fakeState({ turn: 1, main: 1, p1Hand: ['snatch_red', 'sink_below_blue'], p1Deck: ['a_red', 'b_yellow', 'c_blue'],
+      p1Char: [{ id: 'bravo', status: 2 }, { id: 'nullrune_hood', status: 2, slot: 'Head' }], p2Hand: ['y_red'], p2Ars: [{ id: 'art_of_war_yellow' }] }),
+    'replayState_2.txt': fakeState({ turn: 1, main: 1, life: '20 16', p1Hand: ['sink_below_blue'], p1Deck: ['a_red', 'b_yellow', 'c_blue'],
+      p1Char: [{ id: 'bravo', status: 2 }, { id: 'nullrune_hood', status: 0, slot: 'Head' }], p2Hand: [], p2Ars: [{ id: 'art_of_war_yellow' }] }),
+    'turn_2-1_Gamestate.txt': fakeState({ turn: 1, main: 2, life: '20 16', p1Hand: ['sink_below_blue', 'a_red'], p2Hand: ['z_blue'] }),
+    'replayState_3.txt': fakeState({ turn: 1, main: 2, life: '20 16', p1Hand: ['sink_below_blue', 'a_red'], p2Hand: ['z_blue'] })
+  }
+};
+const rbSum = RB.summaryText(rbSumBundle, { deckTop: 2 });
+assert(rbSum.startsWith('=== REPLAY SUMMARY ==='), 'résumé : bloc balisé (repérable par grep ^===)');
+assert(rbSum.includes('MOI = J1 (Bravo), ADV = J2 (Arakni)'), 'résumé : camps nommés depuis ma place');
+assert(rbSum.includes('--- Tour 1 de MOI ---') && rbSum.includes('--- Tour 1 de ADV ---'), 'résumé : un en-tête par tour et par camp');
+assert(rbSum.includes('  main : Snatch (R), Sink Below (B)'), 'résumé : ma main au début du tour, couleurs');
+assert(rbSum.includes('  arsenal : Art Of War (J) ↓caché'), 'résumé : arsenal adverse face cachée révélé');
+assert(rbSum.includes('dessus du deck : A (R), B (J)'), 'résumé : prochaines pioches (deckTop)');
+assert(rbSum.includes('Nullrune Hood [Head]'), 'résumé : équipement avec emplacement');
+const rbStep = rbSum.split('\n').find(l => /^  \d+\. /.test(l)) || '';
+assert(/MOI main −Snatch \(R\)/.test(rbStep), 'résumé : carte jouée = sortie de main');
+assert(/Nullrune Hood détruit/.test(rbStep), 'résumé : équipement détruit');
+assert(/ADV main −Y \(R\) ; PV 20→16/.test(rbStep), 'résumé : main et PV adverses dans la même action');
+eq(rbSum.split('\n').filter(l => /^  \d+\. /.test(l)).length, 1, 'résumé : actions sans changement omises');
+assert(rbSum.includes('--- Fin : PV MOI 20 · ADV 16'), 'résumé : PV finaux');
+assert(RB.summaryText(rbSumBundle, { maxSteps: 1, deckTop: 0 }).indexOf('dessus du deck') < 0, 'résumé : deckTop 0 → pas de deck');
+eq(RB.summaryText(Object.assign({}, rbSumBundle, { playerID: null, meta: {} })), '', 'résumé : place inconnue → rien');
 let rbErr = null; try { RB.decode({ format: 'autre' }); } catch (e) { rbErr = e; }
 assert(rbErr, 'replay : paquet invalide refusé');
 
