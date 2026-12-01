@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Talishar Replay Grabber (TEST)
 // @namespace    camille.fab.tools.replay
-// @version      0.1.3
+// @version      0.1.4
 // @description  TEST — sauvegarde chaque partie terminée en replay Talishar, télécharge le zip officiel, le recompresse dans le navigateur (paquet JSON gzip) et l'enregistre sur ton poste, puis libère l'emplacement de replay créé. N'envoie RIEN à Fab-replay pour l'instant.
 // @author       ColinCamille
 // @match        *://talishar.net/*
@@ -37,7 +37,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '0.1.3';
+  const VERSION = '0.1.4';
   const BUNDLE_FORMAT = 'talishar-replay-bundle';
   const BUNDLE_VERSION = 1;
 
@@ -185,11 +185,22 @@
   // du localStorage partagé avec Talishar) : le bouton ⬇ les télécharge par un vrai clic, au cas où le
   // navigateur bloque le téléchargement automatique (Firefox).
   const IDB_NAME = 'fabReplayGrabber', IDB_STORE = 'bundles', KEEP = 5;
-  function idb() {
+  // Ouvre la base et crée le magasin s'il manque (une base vide a pu être créée par ailleurs,
+  // ex. un diagnostic en console) : on remonte alors la version pour déclencher la création.
+  function idb(version) {
     return new Promise((ok, ko) => {
-      const rq = indexedDB.open(IDB_NAME, 1);
-      rq.onupgradeneeded = () => rq.result.createObjectStore(IDB_STORE, { keyPath: 'name' });
-      rq.onsuccess = () => ok(rq.result); rq.onerror = () => ko(rq.error);
+      const rq = version ? indexedDB.open(IDB_NAME, version) : indexedDB.open(IDB_NAME);
+      rq.onupgradeneeded = () => {
+        if (!rq.result.objectStoreNames.contains(IDB_STORE)) rq.result.createObjectStore(IDB_STORE, { keyPath: 'name' });
+      };
+      rq.onsuccess = () => {
+        const db = rq.result;
+        if (db.objectStoreNames.contains(IDB_STORE)) return ok(db);
+        const next = db.version + 1;
+        db.close();
+        idb(next).then(ok, ko);
+      };
+      rq.onerror = () => ko(rq.error);
     });
   }
   async function idbAll() {
