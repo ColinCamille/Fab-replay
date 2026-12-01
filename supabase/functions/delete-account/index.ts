@@ -5,8 +5,10 @@
 // via son jeton de session (Authorization: Bearer <access_token>,
 // envoyé automatiquement par supabase-js functions.invoke), puis on
 // supprime SON compte auth avec la clé service_role. Grâce au
-// « on delete cascade » sur games.user_id et device_tokens.user_id,
-// toutes ses parties et codes d'appairage sont effacés en même temps.
+// « on delete cascade » sur games.user_id, device_tokens.user_id et
+// replays.user_id, toutes ses parties, codes d'appairage et fiches de
+// replay sont effacés en même temps ; ses fichiers de replay (bucket
+// `replays`) sont supprimés juste avant.
 //
 // Déploiement (dashboard → Edge Functions → Via Editor, nom
 //   « delete-account »). Ici on PEUT laisser « Verify JWT » activé :
@@ -48,8 +50,19 @@ Deno.serve(async (req: Request) => {
   if (uErr || !u?.user) return json({ error: "invalid session" }, 401);
   const uid = u.user.id;
 
-  // 2) Supprimer le compte → cascade sur games + device_tokens.
   const admin = createClient(url, service, { auth: { persistSession: false } });
+
+  // 2) Effacer ses fichiers de replay (bucket `replays`, dossier <uid>/) :
+  //    la cascade ne touche que les tables, pas le stockage.
+  for (let pass = 0; pass < 50; pass++) {   // borne : jamais de boucle infinie
+    const { data: objs, error: lsErr } = await admin.storage.from("replays").list(uid, { limit: 1000 });
+    if (lsErr) return json({ error: "replay cleanup failed", detail: lsErr.message }, 500);
+    if (!objs || !objs.length) break;
+    const { error: rmErr } = await admin.storage.from("replays").remove(objs.map((o) => `${uid}/${o.name}`));
+    if (rmErr) return json({ error: "replay cleanup failed", detail: rmErr.message }, 500);
+  }
+
+  // 3) Supprimer le compte → cascade sur games, device_tokens et replays.
   const { error: delErr } = await admin.auth.admin.deleteUser(uid);
   if (delErr) return json({ error: "delete failed", detail: delErr.message }, 500);
 
