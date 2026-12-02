@@ -3315,6 +3315,28 @@ r2T0.files['replayLog.txt'] = "Player 1 played " + r2cl('snatch_red', 'Snatch') 
 eq(Parser.parse(R2.convert(r2T0, { gameId: '5' }).raw).health.ok, true, 'replay→raw : abandon au tour 0 ≠ capture du lobby (pas d\'alerte)');
 let r2Err = null; try { R2.convert(Object.assign({}, r2Bundle, { playerID: null, meta: {} })); } catch (e) { r2Err = e; }
 assert(r2Err, 'replay→raw : place inconnue → refus (pas de camp inventé)');
+// Équipement de départ + compteurs (zone personnage : pièce 15 = emplacement, 2 = charges, 4 = blocage).
+const r2Pc = (id, slot, ctr, def) => [id, 2, ctr || 0, 0, def || 0, 1, 0, 0, 0, 2, '-', 'u1', 'UP', 0, 0, slot].join(' ');
+const r2Me = (ctr, def) => [r2Pc('bravo', '-'), r2Pc('anothos', 'LWep'), r2Pc('crown_of_seeds', 'Head'),
+  r2Pc('fyendals_spring_tunic', 'Chest', ctr), r2Pc('ironrot_gauntlet', 'Arms', 0, def), r2Pc('ironrot_legs', 'Legs')].join(' ');
+const r2Opp = [r2Pc('arakni', '-'), r2Pc('mark_of_the_huntsman', 'LWep'), r2Pc('mark_of_the_huntsman_r', 'RWep')].join(' ');
+const r2Eq = JSON.parse(JSON.stringify(r2Bundle));
+Object.keys(r2Eq.files).filter(f => /Gamestate|replayState/.test(f)).forEach(f => {
+  const L = r2Eq.files[f].split('\r\n'); L[3] = r2Me(0, 0); L[21] = r2Opp; r2Eq.files[f] = L.join('\r\n');
+});
+{ const L = r2Eq.files['turn_1-2_Gamestate.txt'].split('\r\n'); L[3] = r2Me(2, -1); r2Eq.files['turn_1-2_Gamestate.txt'] = L.join('\r\n'); }
+const r2EqRaw = R2.convert(r2Eq, { gameId: '6' }).raw, r2EqRec = Parser.parse(r2EqRaw);
+const r2MyEq = r2EqRec.players.me.equipment, r2OppEq = r2EqRec.players.opp.equipment;
+eq(Object.keys(r2MyEq).sort().join(','), 'arms,chest,head,legs,weaponL', 'replay→raw : équipement de départ par emplacement');
+eq(r2MyEq.chest && r2MyEq.chest.id, 'fyendals_spring_tunic', 'replay→raw : identifiant de l\'équipement');
+eq(r2OppEq.weaponL && r2OppEq.weaponL.name, r2OppEq.weaponR && r2OppEq.weaponR.name, 'replay→raw : 2e copie d\'arme = même nom affiché');
+assert(r2OppEq.weaponR && r2OppEq.weaponR.rawName !== r2OppEq.weaponL.rawName, 'replay→raw : 2e copie d\'arme distinguée (suffixe R)');
+const r2Ctr = r2EqRec.turns.map(t => t.equipCounters).filter(c => c && c.me && c.me.chest);
+eq(r2Ctr.length ? r2Ctr[0].me.chest + '/' + r2Ctr[0].me['arms.def'] : null, '2/-1', 'replay→raw : compteurs d\'équipement (charges et blocage séparés)');
+assert(!/=== EQUIP COUNTERS/.test(r2.raw), 'replay→raw : pas de bloc de compteurs sans compteur');
+eq(R2.converterVersion(r2EqRaw), R2.CONVERTER, 'replay→raw : version de conversion écrite');
+eq(R2.converterVersion('captured_with: replay (Talishar, format 2)'), 1, 'replay→raw : ancienne conversion = v1');
+eq(R2.converterVersion('captured_with: TLG v1.31.5'), 0, 'replay→raw : capture Log Grabber ≠ générée');
 // ---------- Images de héros : hôtes morts écartés + repli CDN Talishar ----------
 async function heroImageTests() {
   const saved = { self: global.self, fetch: global.fetch, ls: global.localStorage };

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chain Replay — Analyseur de parties FaB (Talishar)</title>
-<link rel="stylesheet" href="css/style.css?v=224">
+<link rel="stylesheet" href="css/style.css?v=225">
 </head>
 <body>
 
@@ -138,19 +138,20 @@
 <!-- Modules partagés (ordre important : le parseur d'abord).
      ?v=N = cache-bust : à bumper quand on modifie le CSS ou un module JS,
      pour forcer navigateurs (surtout mobiles) à recharger au lieu du cache. -->
-<script src="talishar-parser.js?v=224"></script>
-<script src="js/images.js?v=224"></script>
-<script src="js/db.js?v=224"></script>
-<script src="js/sync.js?v=224"></script>
-<script src="js/replay.js?v=224"></script>
-<script src="js/boardreplay.js?v=224"></script>
-<script src="js/replaybundle.js?v=224"></script>
-<script src="js/dashboard.js?v=224"></script>
+<script src="talishar-parser.js?v=225"></script>
+<script src="js/images.js?v=225"></script>
+<script src="js/db.js?v=225"></script>
+<script src="js/sync.js?v=225"></script>
+<script src="js/replay.js?v=225"></script>
+<script src="js/boardreplay.js?v=225"></script>
+<script src="js/replaybundle.js?v=225"></script>
+<script src="js/replay2raw.js?v=225"></script>
+<script src="js/dashboard.js?v=225"></script>
 <!-- Backend Supabase (option C) : login lien magique + parties privées.
      Additif : sans connexion, l'app fonctionne comme avant. -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="js/cloud-config.js?v=224"></script>
-<script src="js/cloud.js?v=224"></script>
+<script src="js/cloud-config.js?v=225"></script>
+<script src="js/cloud.js?v=225"></script>
 
 <script>
 // ============================================================
@@ -728,6 +729,32 @@
       }
     }
     if (rows.length > 3 && libHint) libHint.textContent = '';   // fin de la progression (l'appelant écrira son bilan)
+    // 3 bis) Parties générées depuis un replay par une conversion plus ancienne (v1 :
+    // sans équipement) : regénérées ICI depuis leur replay, puis renvoyées au compte.
+    // Chaque appareil converge seul, sans repasser côté serveur sur l'historique.
+    // Borné par chargement (le paquet de replay pèse quelques centaines de Ko).
+    let regenerated = 0;
+    const R2 = window.Replay2Raw;
+    if (R2 && R2.converterVersion && window.Cloud.loadReplayBundle) {
+      const stale = (await window.FabDB.getAllEntries()).filter(e => {
+        const v = R2.converterVersion(e.record && e.record.source && e.record.source.capturedWith);
+        return v > 0 && v < R2.CONVERTER && cloudIds.has(String(e.gameId)) && !window.FabDB.isDeleted(String(e.gameId));
+      }).slice(0, 20);
+      for (const e of stale) {
+        const gid = String(e.gameId);
+        try {
+          const bundle = await window.Cloud.loadReplayBundle(gid);
+          if (!bundle) continue;
+          // Même date de début que la partie stockée (le paquet ne la porte pas toujours).
+          const startedAt = Math.floor(Date.parse(e.record.source.capturedAt || '') / 1000) || null;
+          const conv = R2.convert(bundle, { gameId: gid, startedAt });
+          const rec = window.TalisharParser.parse(conv.raw);
+          await window.FabDB.putGame(rec, conv.raw);
+          await window.Cloud.updateRaw(gid, conv.raw);
+          regenerated++;
+        } catch (err) { console.error('[regen]', gid, err); }
+      }
+    }
     // 4) Tags/favoris : la meta est déjà dans l'index → applique sur toutes les
     // parties en cache (dernier-écrit-gagne), sans avoir eu besoin du raw.
     for (const r of idx) {
@@ -745,7 +772,7 @@
         try { await window.FabDB.dropGame(gid); removed++; } catch (err) { console.error(err); }
       }
     }
-    return { added, removed, metaChanged, reparsed, shrunk };
+    return { added, removed, metaChanged, reparsed: reparsed + regenerated, shrunk };
   }
 
   if (cloudBtn) cloudBtn.addEventListener('click', async () => {

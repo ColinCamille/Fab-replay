@@ -23,12 +23,17 @@
  *   convert(paquet, { gameId, startedAt }) → { game_id, raw, my_hero, opp_hero, format, captured_at }
  *   endStats(paquet) → objet END GAME STATS ({ myPlayerID, byPlayer })
  *   SOURCE           → valeur de `captured_with` (repère une partie générée depuis un replay)
+ *   CONVERTER        → version de la conversion, écrite dans `captured_with` (« replay v2 … ») ;
+ *                      converterVersion(captured_with ou raw) la relit (1 si absente) → l'app
+ *                      regénère depuis le replay les parties d'une version antérieure.
  * ============================================================ */
 (function (root) {
   'use strict';
 
   const RB = (typeof module === 'object' && module.exports) ? require('./replaybundle.js') : root.ReplayBundle;
   const SOURCE = 'replay';
+  // v2 : équipement de départ (META my/opp_equipment) + compteurs d'équipement par tour.
+  const CONVERTER = 2;
   const BLUE = '#128ee5', RED = '#cb0202';   // LogForViewer : bleu = moi, rouge = adversaire
 
   // ---------- Journal ----------
@@ -230,6 +235,36 @@
   const list = (arr, f) => (arr && arr.length) ? arr.map(f || (c => c.name)).join(', ') : '(vide)';
   function block(title, rows) { return rows.length ? '\n=== ' + title + ' ===\n' + rows.join('\n') + '\n' : ''; }
 
+  // ---------- Équipement ----------
+  // Emplacement d'une pièce = pièce 15 de la zone personnage du gamestate → clés du Log Grabber.
+  const EQ_SLOT = { Head: 'head', Chest: 'chest', Arms: 'arms', Legs: 'legs', LWep: 'weaponL', RWep: 'weaponR' };
+  const EQ_ORDER = ['head', 'chest', 'arms', 'legs', 'weaponL', 'weaponR'];
+  function equipOf(pl) {
+    const out = {};
+    (pl ? pl.character.slice(1) : []).forEach(c => { const k = EQ_SLOT[c.slot]; if (k && !out[k] && c.id) out[k] = c; });
+    return out;
+  }
+  // « head=Prey Spotters (prey_spotters) | … » comme le Log Grabber. La 2e copie d'une arme
+  // (identifiant « _r ») garde son « R » : le parseur s'en sert pour distinguer les deux copies.
+  function equipText(pl) {
+    const e = equipOf(pl);
+    const parts = EQ_ORDER.filter(k => e[k]).map(k => {
+      const c = e[k], nm = c.name + (/_r$/.test(c.id) && !/\sR$/.test(c.name) ? ' R' : '');
+      return k + '=' + nm + ' (' + c.id + ')';
+    });
+    return parts.length ? parts.join(' | ') : '(non capté)';
+  }
+  // Compteurs ≠ 0 : charges (`chest=2`) et compteurs de blocage « -1 » (`chest.def=-1`), jamais additionnés.
+  function equipCounters(pl) {
+    const e = equipOf(pl), parts = [];
+    EQ_ORDER.forEach(k => {
+      const c = e[k]; if (!c) return;
+      if (c.counters) parts.push(k + '=' + c.counters);
+      if (c.defCounters) parts.push(k + '.def=' + c.defCounters);
+    });
+    return parts.join(', ');
+  }
+
   function convert(bundle, opts) {
     opts = opts || {};
     const d = decodeNamed(bundle);
@@ -284,7 +319,7 @@
     const startDeck = p => (startSt ? startSt.players[p].deckCount + startSt.players[p].hand.length : null);
     const val = v => (v == null || v === '') ? '(non capté)' : v;
     const metaRows = [
-      ['schema', 'v1'], ['captured_with', SOURCE + ' (Talishar, format ' + val(meta.formatVersion) + ')'],
+      ['schema', 'v1'], ['captured_with', SOURCE + ' v' + CONVERTER + ' (Talishar, format ' + val(meta.formatVersion) + ')'],
       ['game_url', /^\d+$/.test(gameId) ? 'https://talishar.net/game/play/' + gameId : '(non capté)'],
       ['game_guid', val(guid)], ['captured_at', val(capturedAt)], ['format', val(meta.format)], ['vs_ai', '(non capté)'],
       ['me', val(pseudo(me))], ['opponent', val(pseudo(opp))],
@@ -292,8 +327,12 @@
       ['opp_hero', heroName(opp) + (heroId(opp) ? ' (' + heroId(opp) + ')' : '')],
       ['my_start_life', val(startLife(me))], ['opp_start_life', val(startLife(opp))],
       ['my_start_deck_size', val(startDeck(me))], ['opp_start_deck_size', val(startDeck(opp))],
-      ['my_equipment', '(non capté)'], ['opp_equipment', '(non capté)']
+      ['my_equipment', startSt ? equipText(startSt.players[me]) : '(non capté)'],
+      ['opp_equipment', startSt ? equipText(startSt.players[opp]) : '(non capté)']
     ];
+    // Compteurs d'équipement par tour : bloc omis s'il n'y en a jamais eu (comme le Log Grabber).
+    const ctrRows = rows(st => 'me: ' + (equipCounters(st.players[me]) || '(aucun)') + ' | opp: ' + (equipCounters(st.players[opp]) || '(aucun)'));
+    const anyCtr = snaps.some(s => equipCounters(s.st.players[me]) || equipCounters(s.st.players[opp]));
     const date = capturedAt ? new Date(capturedAt).toISOString().replace('T', ' ').slice(0, 19) + ' UTC' : '';
     const out = '=== Talishar game ' + gameId + ' — ' + date + ' ===\n\n'
       + text.join('\n') + '\n'
@@ -305,6 +344,7 @@
       + block('BANISH SNAPSHOTS (banni : toi | adversaire)', two(banish))
       + block('SOUL SNAPSHOTS (zone soul : nombre — noms entre parenthèses si révélés : toi | adversaire)', two(soul))
       + block('HERO FORMS (forme du héros par tour : toi | adversaire)', two(hero))
+      + block('EQUIP COUNTERS (compteurs d\'équipement par tour : toi | adversaire)', anyCtr ? ctrRows : [])
       + block('LIFE SNAPSHOTS (vie et taille de deck : toi / adversaire)', rows(st =>
           'me=' + st.life[me] + ' opp=' + st.life[opp] + ' myDeck=' + st.players[me].deckCount + ' oppDeck=' + st.players[opp].deckCount))
       + '\n=== META ===\n' + metaRows.map(([k, v]) => k + ': ' + v).join('\n') + '\n'
@@ -318,8 +358,13 @@
 
   // Le raw a-t-il été généré depuis un replay (et donc remplaçable par un replay plus récent) ?
   const isGenerated = raw => /^captured_with: replay\b/m.test(String(raw || ''));
+  // Version de conversion d'un raw généré (ou de sa valeur `captured_with`) ; 0 si non généré.
+  function converterVersion(x) {
+    const m = /(?:^|\n)(?:captured_with: )?replay(?: v(\d+))?\b/.exec(String(x || ''));
+    return m ? (m[1] ? +m[1] : 1) : 0;
+  }
 
-  const api = { SOURCE, convert, endStats, isGenerated, chatLogToLines };
+  const api = { SOURCE, CONVERTER, convert, endStats, isGenerated, converterVersion, chatLogToLines };
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.Replay2Raw = api;
 })(typeof self !== 'undefined' ? self : this);
