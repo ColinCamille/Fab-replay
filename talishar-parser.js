@@ -221,6 +221,9 @@
         ? { type: 'arcaneDamage', dealer: m[1].trim(), source: m[3].trim(), amount: parseInt(m[2], 10), actual: true, text: line }
         : { type: 'arcaneDamage', source: m[1].trim(), amount: parseInt(m[2], 10), actual: false, text: line };
     if (/is dealing \d+ arcane damage\.?$/.test(line)) return { type: 'info', text: line };
+    // Viserai usurpe le Trône (« Viserai, the Forsaken has usurped the Shadow
+    // Throne! ») : transformation en Viserai Usurper, au moment exact du journal.
+    if ((m = line.match(/^(.+?) has usurped the Shadow Throne!?$/))) return { type: 'transform', from: m[1].trim(), to: 'Viserai Usurper', text: line };
     // Transformation de héros (ex. Arakni) : « <forme> becomes <nouvelle forme> ».
     // Placée en dernier : aucune autre règle ne matche « becomes ».
     if ((m = line.match(/^(.+?) becomes (.+?)\.?$/))) return { type: 'transform', from: m[1].trim(), to: m[2].trim(), text: line };
@@ -1859,9 +1862,14 @@
   // Sans cette normalisation, une même carte écrite différemment selon la
   // source est vue comme deux cartes distinctes.
   function normName(s) {
-    return (s || '')
+    return String(s || '')
       .trim()
       .toLowerCase()
+      // Lettres nordiques / accents → ASCII : « Jarl Vetreiði » (orthographe
+      // actuelle) == « Jarl Vetreidi » (formes du héros captées sans ð). Sans ça,
+      // la Table annonçait une fausse transformation « Vetreiði → Vetreidi ».
+      .replace(/ð/g, 'd').replace(/þ/g, 'th').replace(/æ/g, 'ae').replace(/ø/g, 'o')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
       .replace(/['’]/g, '')
       .replace(/\s*\/\/?\s*/g, ' ')
       .replace(/-/g, ' ')

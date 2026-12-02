@@ -142,6 +142,12 @@
     // partie). Mise à jour tour par tour depuis t.heroForm ; chaque étape en
     // garde une copie pour que le plateau affiche la bonne forme.
     const curForm = { me: HERO.me, opp: HERO.opp };
+    // Dernière cause de perte de PV par camp (attaque, sort, effet, Blood Debt…) :
+    // c'est elle le « coup fatal » de la bannière de fin, pas la dernière carte
+    // jouée (souvent sans rapport : un blocage, un sort sans dégâts…).
+    const lastHurt = { me: null, opp: null };
+    const MIRROR = norm(HERO.me).replace(/[^a-z0-9]/g, '') === norm(HERO.opp).replace(/[^a-z0-9]/g, '');
+    const LBL = MIRROR ? { me: HERO.me + ' (toi)', opp: HERO.opp + ' (adv.)' } : HERO;
     // Même héros ? Comparaison qui ignore virgule/apostrophe/casse/espaces :
     // « Arakni, Marionette » (méta) == « Arakni Marionette » (forme captée) →
     // pas de FAUSSE transformation au 1er tour. (norm() seul ne retire pas la virgule.)
@@ -215,13 +221,29 @@
     // Position de log de l'étape courante (index de ligne de l'événement en cours) :
     // sert à corréler chaque étape à la HAND TIMELINE (main fidèle par position).
     let curIdx = 0;
+    // Suffixe « R » de la 2e copie d'une arme double (« Orbitoclast R ») : il
+    // sert d'IDENTITÉ en interne (cimetière ↔ emplacement, cf. rawKey) mais ne
+    // doit JAMAIS s'afficher (ce n'est pas un nom de carte, aucune image). On le
+    // retire des copies d'état et des étapes poussées.
+    const dn = x => (typeof x === 'string') ? x.replace(/\s+R$/, '')
+      : (x && typeof x === 'object' && typeof x.nm === 'string') ? Object.assign({}, x, { nm: x.nm.replace(/\s+R$/, '') }) : x;
+    const dl = a => a.map(dn);
+    const dnStage = sg => {
+      if (!sg) return sg;
+      const o = Object.assign({}, sg);
+      if (o.card) o.card = dn(o.card);
+      if (o.atk) o.atk = dn(o.atk);
+      ['pumps', 'blocks', 'reactions'].forEach(k => { if (Array.isArray(o[k])) o[k] = dl(o[k]); });
+      if (typeof o.text === 'string') o.text = o.text.replace(/ R(?=$|[,.)·])/g, '');
+      return o;
+    };
     const snap = () => ({
       meHandCards: st.meHandCards.slice(), meHandPitches: st.meHandPitches.slice(), meHandCount: st.meHandCount, meFaceUp: st.meFaceUp, oppHandCount: st.oppHandCount,
       oppHandCards: st.oppHandCards ? st.oppHandCards.slice() : null, oppArsenalCards: st.oppArsenalCards ? st.oppArsenalCards.slice() : null,
       mePitch: st.mePitch.slice(), oppPitch: st.oppPitch.slice(), meArsenal: st.meArsenal.slice(), oppArsenalCount: st.oppArsenalCount,
-      meGrave: st.meGrave.slice(), oppGrave: st.oppGrave.slice(), meBanish: st.meBanish.slice(), oppBanish: st.oppBanish.slice(),
-      meTokens: st.meTokens.slice(), oppTokens: st.oppTokens.slice(),
-      meSoul: st.meSoul.slice(), oppSoul: st.oppSoul.slice(), meSoulCount: st.meSoulCount, oppSoulCount: st.oppSoulCount,
+      meGrave: dl(st.meGrave), oppGrave: dl(st.oppGrave), meBanish: dl(st.meBanish), oppBanish: dl(st.oppBanish),
+      meTokens: dl(st.meTokens), oppTokens: dl(st.oppTokens),
+      meSoul: dl(st.meSoul), oppSoul: dl(st.oppSoul), meSoulCount: st.meSoulCount, oppSoulCount: st.oppSoulCount,
       meEquipGone: st.meEquipGone.slice(), oppEquipGone: st.oppEquipGone.slice(),
       meEquipUsed: st.meEquipUsed.slice(), oppEquipUsed: st.oppEquipUsed.slice(),
       meBorn: st.meBorn.slice(), oppBorn: st.oppBorn.slice(),
@@ -229,7 +251,7 @@
       life: { me: st.life.me, opp: st.life.opp },
       deck: { me: st.deck.me, opp: st.deck.opp }
     });
-    const push = (turn, actor, stage, hit) => steps.push({ turn, actor, stage, hit: hit || null, _idx: curIdx, form: { me: curForm.me, opp: curForm.opp }, state: snap() });
+    const push = (turn, actor, stage, hit) => steps.push({ turn, actor, stage: dnStage(stage), hit: hit || null, _idx: curIdx, form: { me: curForm.me, opp: curForm.opp }, state: snap() });
     const rm = (a, n) => { const k = a.findIndex(x => norm(x) === norm(n)); if (k >= 0) { a.splice(k, 1); return true; } return false; };
     // Retrait main : splice le nom ET son impression au MÊME index (alignement).
     const rmHand = n => { const k = st.meHandCards.findIndex(x => norm(x) === norm(n)); if (k >= 0) { st.meHandCards.splice(k, 1); st.meHandPitches.splice(k, 1); return true; } return false; };
@@ -300,6 +322,7 @@
       return { cards: flat, pitches: [] };
     };
 
+    let prevTurn = null;   // { label, side } du tour précédent (transformations de fin de tour)
     (GAME.turns || []).forEach((t, idx) => {
       const attacker = t.player;
       // Position de log du début de tour (1er événement) : les bannières/transfos de
@@ -400,7 +423,10 @@
         st.oppHandCards = (RT.opp.hand || []).map(rCard); st.oppHandCount = st.oppHandCards.length;
         st.oppArsenalCards = (RT.opp.arsenal || []).map(rCard); st.oppArsenalCount = st.oppArsenalCards.length;
       } else { st.oppHandCards = null; st.oppArsenalCards = null; }
-      const label = String(t.label || '').replace(MY, HERO.me).replace(OPP, HERO.opp);
+      // Miroir (même héros) : les libellés « <héros> — Tour N » des deux camps
+      // seraient IDENTIQUES → la barre de lecture fusionnait leurs tours. On
+      // distingue par camp (LBL), sans toucher au nom du héros (images).
+      const label = String(t.label || '').replace(MY, LBL.me).replace(OPP, LBL.opp);
 
       // Transformation de héros (Arakni) : si la forme relevée en début de ce tour
       // diffère de la forme courante, on la met à jour ET on annonce le changement
@@ -421,7 +447,12 @@
             // Étape SEULEMENT si une forme antérieure était déjà connue (vraie
             // transformation). Sinon (forme initiale pas encore résolue au 1er
             // instantané) on l'établit en silence — pas de « null → X » parasite.
-            if (prev) startTransforms.push({ sd, prev, nf });
+            // Forme changée chez le joueur qui N'EST PAS actif : elle a changé
+            // pendant SON tour précédent (Viserai usurpe, Arakni redevient Web of
+            // Deceit en fin de tour, Levia → Blasmophet…), pas au début de ce tour
+            // adverse → étape rangée en FIN du tour précédent (avant la bannière).
+            if (prev && sd !== atkSide && prevTurn && prevTurn.side === sd) push(prevTurn.label, sd, { type: 'transform', side: sd, big: '🕷 Transformation', sub: prev + ' → ' + nf });
+            else if (prev) startTransforms.push({ sd, prev, nf });
           }
         });
       }
@@ -519,6 +550,7 @@
       // bannière → elles portent la main de début de tour (snap() à jour). Marquées
       // startOfTurn:true pour que la surcharge par HAND TIMELINE les laisse tranquilles
       // (comme les bannières) au lieu d'y coller une main intermédiaire.
+      prevTurn = { label: label, side: atkSide };
       startTransforms.forEach(({ sd, prev, nf }) => {
         push(t.label || label, sd, { type: 'transform', side: sd, startOfTurn: true, big: '🕷 Transformation', sub: prev + ' → ' + nf });
       });
@@ -637,6 +669,7 @@
         arcList.forEach(a => {
           if (a.used || a.src !== k || a.i <= evIdx || a.i >= nextSame) return;
           a.used = true; total += a.amount; if (a.i > lastActual) lastActual = a.i;
+          if (a.amount > 0) lastHurt[victim] = cardNm;
           for (let j = a.i; j < evs.length; j++) { const f = evs[j]; if (f.type === 'damageTaken' && !dtUsed[j] && sideOf(f.player) === victim && (f.amount || 0) === a.amount) { dtUsed[j] = 1; st.life[victim] = Math.max(0, st.life[victim] - (f.amount || 0)); break; } }
         });
         // Menacé (buffs compris) : somme des lignes « is dealing N arcane damage »
@@ -754,11 +787,36 @@
           if (f.type === 'played' || f.type === 'activated') break;
           if (f.type === 'revealed' && !consumed[j] && f.card) {
             consumed[j] = 1;
-            const rs = f.player ? sideOf(f.player) : actSide;
+            // Sans joueur (« X is revealed ») : propriétaire inconnu (dessus du deck
+            // OU main adverse selon la carte) → nom seul, sans préfixe de camp.
+            if (!f.player) { (f.cards || [f.card]).forEach(c => out.push(c)); continue; }
+            const rs = sideOf(f.player);
             out.push(rs === actSide ? f.card : HERO[rs] + ' : ' + f.card);
           }
         }
         return out;
+      };
+      // Combat EN COURS autour de l'index i : attaque en attente, ou « Combat
+      // resolved » avant la prochaine action (dégâts de combat portés par le clash).
+      const inCombat = i => {
+        if (hasChain ? atkBuf.length : openAtk) return true;
+        for (let j = i + 1; j < evs.length; j++) {
+          const f = evs[j];
+          if (f.type === 'combatResult') return true;
+          if (f.type === 'played' || f.type === 'activated' || f.type === 'chainLinkResolved' || f.type === 'chainClosed') return false;
+        }
+        return false;
+      };
+      // Source d'une perte de PV : « is about to take N damage from <src> » ou
+      // « Processing hit effect for <carte> » juste avant (même tour).
+      const hurtSource = (i, who) => {
+        for (let j = i - 1; j >= 0 && j >= i - 4; j--) {
+          const f = evs[j];
+          if (f.type === 'damageAnnounced' && f.player === who && f.source) return f.source;
+          if (f.type === 'hitEffect' && f.card) return f.card;
+          if (f.type === 'played' || f.type === 'activated') break;
+        }
+        return null;
       };
       evs.forEach((e, i) => {
         if (consumed[i] || ended) return;
@@ -947,7 +1005,25 @@
           (e.cards || []).forEach((c, ci) => { const eq = isEquip(s, c); if (!eq) removeCard(s, c); curBlocks.push({ card: c, owner: s, eq, cp: (e.pitches && e.pitches[ci]) || null }); });
         } else if (e.type === 'damageTaken') {
           if (dtUsed[i]) return;   // déjà appliqué par une étape d'arcane (takeArcane / jeton) → pas de double
-          const s = sideOf(e.player); st.life[s] = Math.max(0, st.life[s] - (e.amount || 0));
+          const s = sideOf(e.player), amt = e.amount || 0;
+          st.life[s] = Math.max(0, st.life[s] - amt);
+          if (amt > 0) {
+            const src = hurtSource(i, e.player);
+            lastHurt[s] = src || lastAction;
+            // Dégâts HORS combat (Bloodrot Pox en fin de tour, effet de coup…) : sans
+            // étape, les PV sautaient sans explication. En combat, le clash les porte.
+            if (!inCombat(i)) push(label, s, { type: 'play', side: s, card: { nm: src || HERO[s] }, hurt: amt, text: HERO[s] + ' subit ' + amt + ' dégât' + (amt > 1 ? 's' : '') + (src ? ' (' + src + ')' : '') }, s);
+          }
+        } else if (e.type === 'lifeLost') {
+          // Perte de vie (Blood Debt, Kiss of Death…) : ni dégâts ni prévention.
+          // Étape explicite pour que le compteur de PV bouge de façon expliquée.
+          const s = sideOf(e.player), amt = e.amount || 0;
+          if (!(amt > 0)) return;
+          st.life[s] = Math.max(0, st.life[s] - amt);
+          const src = e.source || hurtSource(i, e.player);
+          lastHurt[s] = src || lastAction;
+          const isCard = src && !/^blood debt$/i.test(src);
+          push(label, s, { type: 'play', side: s, card: { nm: isCard ? src : HERO[s] }, hurt: amt, loss: true, text: HERO[s] + ' perd ' + amt + ' PV' + (src ? ' (' + src + ')' : '') }, s);
         } else if (e.type === 'lifeGained') {
           // Gain de vie NON rattaché à un jeu (déclenché : effet, jeton…) → non pris
           // par takeHeal. On applique la vie et on le montre en étape autonome pour
@@ -969,6 +1045,7 @@
           const victim = e.dealer ? (sideOf(e.dealer) === 'me' ? 'opp' : 'me') : null;
           if (victim) { for (let j = i; j < evs.length; j++) { const f = evs[j]; if (f.type === 'damageTaken' && !dtUsed[j] && sideOf(f.player) === victim && (f.amount || 0) === a.amount) { dtUsed[j] = 1; st.life[victim] = Math.max(0, st.life[victim] - a.amount); break; } } }
           const dSide = e.dealer ? sideOf(e.dealer) : atkSide;
+          if (victim) lastHurt[victim] = e.source;
           push(label, dSide, { type: 'play', side: dSide, card: { nm: e.source }, token: true, dmg: a.amount, text: HERO[dSide] + ' — ' + e.source }, victim);
         } else if (e.type === 'combatResult' && hasChain) {
           // MODE CHAÎNE : l'attaquant est la carte du lien de combat (autoritaire).
@@ -985,6 +1062,7 @@
           curReactions.forEach(r => toGrave(r.owner, r.card));
           if (attacker) {
             const defSide = atkSide === 'me' ? 'opp' : 'me';
+            if (dmg > 0) lastHurt[defSide] = attacker.nm;
             // DÉFENSE = seules les cartes loggées « blocked with » (vrais bloqueurs).
             // Les cartes « played » en réaction par le défenseur (instants sans
             // valeur de défense, ex. sigils) NE sont PAS des blocs → rangée à part.
@@ -992,7 +1070,9 @@
             const reactions = curReactions.filter(r => r.owner === defSide).map(r => ({ nm: r.card, cp: r.cp }));
             const blockWho = curBlocks.length ? curBlocks[0].owner : defSide;
             const vt = dmg > 0 ? 'through' : 'blocked';
-            const rtxt = dmg > 0 ? (dmg + ' dégât' + (dmg > 1 ? 's' : '') + ' pass' + (dmg > 1 ? 'ent' : 'e')) : '0 dégât — bloqué';
+            // 0 dégât SANS bloqueur : prévenu (réaction, jeton, effet), pas « bloqué »
+            // — sinon « 0 dégât — bloqué » s'affichait à côté de « Non bloqué ».
+            const rtxt = dmg > 0 ? (dmg + ' dégât' + (dmg > 1 ? 's' : '') + ' pass' + (dmg > 1 ? 'ent' : 'e')) : (defCards.length ? '0 dégât — bloqué' : '0 dégât — prévenu');
             const blkTxt = defCards.length ? ((blockWho === 'me' ? 'Tu défends' : HERO.opp + ' défend') + ' : ' + defCards.map(b => b.nm).join(', ')) : 'non bloqué';
             push(label, atkSide, { type: 'clash', atk: { nm: attacker.nm, cp: attacker.cp, who: atkSide, power: link ? link.power : null, def: link && typeof link.defense === 'number' ? link.defense : null, kw: link ? link.kw : [], discards: attacker.discards, reveals: allReveals(attacker, after) }, pumps: after.map(x => ({ nm: x.nm, cp: x.cp })), blocks: defCards, reactions, blockWho, verdict: vt, result: rtxt, text: blkTxt }, dmg > 0 ? defSide : null);
           }
@@ -1005,13 +1085,16 @@
           curReactions.forEach(r => toGrave(r.owner, r.card));
           if (openAtk) {
             const defSide = openAtk.side === 'me' ? 'opp' : 'me';
+            if (dmg > 0) lastHurt[defSide] = openAtk.nm;
             // DÉFENSE = seuls les vrais bloqueurs (« blocked with ») ; les réactions
             // « played » du défenseur (instants) vont dans une rangée à part.
             const defCards = curBlocks.map(b => ({ nm: b.card, cp: b.cp }));
             const reactions = curReactions.filter(r => r.owner === defSide).map(r => ({ nm: r.card, cp: r.cp }));
             const blockWho = curBlocks.length ? curBlocks[0].owner : defSide;
             const vt = dmg > 0 ? 'through' : 'blocked';
-            const rtxt = dmg > 0 ? (dmg + ' dégât' + (dmg > 1 ? 's' : '') + ' pass' + (dmg > 1 ? 'ent' : 'e')) : '0 dégât — bloqué';
+            // 0 dégât SANS bloqueur : prévenu (réaction, jeton, effet), pas « bloqué »
+            // — sinon « 0 dégât — bloqué » s'affichait à côté de « Non bloqué ».
+            const rtxt = dmg > 0 ? (dmg + ' dégât' + (dmg > 1 ? 's' : '') + ' pass' + (dmg > 1 ? 'ent' : 'e')) : (defCards.length ? '0 dégât — bloqué' : '0 dégât — prévenu');
             const blkTxt = defCards.length ? ((blockWho === 'me' ? 'Tu défends' : HERO.opp + ' défend') + ' : ' + defCards.map(b => b.nm).join(', ')) : 'non bloqué';
             const lk = takeChain(openAtk.nm);   // attaque/défense effectives (buffs) de CETTE attaque
             const pumps = (openAtk.pumps || []).map(p => ({ nm: p.nm, cp: p.cp }));
@@ -1036,11 +1119,22 @@
           const winnerSide = (R && R.draw) ? null
             : (R && typeof R.iWon === 'boolean') ? (R.iWon ? 'me' : 'opp')
             : conceded ? (sideOf(e.player) === 'me' ? 'opp' : 'me') : (e.player ? sideOf(e.player) : null);
-          const meLife = (!conceded && winnerSide === 'opp') ? 0 : st.life.me;
-          const oppLife = (!conceded && winnerSide === 'me') ? 0 : st.life.opp;
-          const cause = conceded ? ' · abandon' : (lastAction ? ' · coup fatal : ' + lastAction : '');
-          const big = winnerSide ? ('🏆 ' + HERO[winnerSide] + ' gagne') : 'Fin de la partie';
-          const sub = HERO.me + ' ' + meLife + ' PV · ' + HERO.opp + ' ' + oppLife + ' PV' + cause;
+          // Fin SANS mort : abandon (ligne « conceded ») ou forfait pour
+          // inactivité (GAME.result.byForfeit) → PV réels, jamais 0 inventé.
+          // Talishar loggue parfois le forfait APRÈS une vraie mort (perdant déjà
+          // à 0) : c'est alors une mort, avec son coup fatal.
+          const loserSide = winnerSide ? (winnerSide === 'me' ? 'opp' : 'me') : null;
+          const deadAlready = loserSide && st.life[loserSide] <= 0;
+          const forfeit = !!(R && R.byForfeit) && !deadAlready;
+          const noDeath = conceded || forfeit || (!!(R && R.byConcession) && !deadAlready);
+          // Mort : le perdant est à 0. On aligne aussi l'état (colonne PV) sur la
+          // bannière — un effet non journalisé ne doit pas laisser « 1 PV » à côté.
+          if (!noDeath && loserSide) st.life[loserSide] = 0;
+          const meLife = st.life.me, oppLife = st.life.opp;
+          const fatal = loserSide ? (lastHurt[loserSide] || lastAction) : lastAction;
+          const cause = forfeit ? ' · forfait (inactivité)' : noDeath ? ' · abandon' : (fatal ? ' · coup fatal : ' + fatal : '');
+          const big = winnerSide ? ('🏆 ' + LBL[winnerSide] + ' gagne') : 'Fin de la partie';
+          const sub = LBL.me + ' ' + meLife + ' PV · ' + LBL.opp + ' ' + oppLife + ' PV' + cause;
           push(label, winnerSide || atkSide, { type: 'end', side: winnerSide || 'me', big: big, sub: sub });
           ended = true;
         }
@@ -1145,7 +1239,7 @@
       const fieldAt = idx => { let e = null; for (let h = 0; h < FT.length; h++) { if (FT[h].pos <= idx + 1) e = FT[h]; else break; } return e; };
       steps.forEach(s => {
         const e = fieldAt(s._idx == null ? 0 : s._idx);
-        if (e) { s.state.meTokens = (e.me || []).slice(); s.state.oppTokens = (e.opp || []).slice(); }
+        if (e) { s.state.meTokens = dl(e.me || []); s.state.oppTokens = dl(e.opp || []); }
       });
     }
 
@@ -1387,7 +1481,7 @@
           : '';
         // Carte en grand + ses pastilles (regroupées : sur PC elles passent à
         // DROITE de la carte → bande de combat moins haute).
-        return '<div class="br-playone br-' + s.side + '">' + pcard(s.card, s.side, true) + '<div class="br-playmeta">' + (s.act ? '<span class="br-act">⚡ activé</span>' : '') + (s.reaction ? '<span class="br-react">↩ réaction</span>' : '') + (s.token ? '<span class="br-act">✨ jeton</span>' : '') + (s.banish ? '<span class="br-react">🗑 banni</span>' : '') + (s.soul ? '<span class="br-react">📿 chargée (soul)</span>' : '') + (s.chosen ? '<span class="br-chosen">🃏 ' + esc(s.chosen) + ' choisie</span>' : '') + (s.pitch ? '<span class="br-pitch-pill">🔷 pitch ' + esc(s.pitch) + '</span>' : '') + discardLine(s.discards) + revealLine(s.reveals) + (s.dmg > 0 ? '<div class="br-verdict br-through">💥 ' + s.dmg + ' dégât' + (s.dmg > 1 ? 's' : '') + ' d\'arcane</div>' : '') + (s.heal > 0 ? '<div class="br-verdict br-heal">❤️ +' + s.heal + ' vie</div>' : '') + preventLine + '</div></div>';
+        return '<div class="br-playone br-' + s.side + '">' + pcard(s.card, s.side, true) + '<div class="br-playmeta">' + (s.act ? '<span class="br-act">⚡ activé</span>' : '') + (s.reaction ? '<span class="br-react">↩ réaction</span>' : '') + (s.token ? '<span class="br-act">✨ jeton</span>' : '') + (s.banish ? '<span class="br-react">🗑 banni</span>' : '') + (s.soul ? '<span class="br-react">📿 chargée (soul)</span>' : '') + (s.chosen ? '<span class="br-chosen">🃏 ' + esc(s.chosen) + ' choisie</span>' : '') + (s.pitch ? '<span class="br-pitch-pill">🔷 pitch ' + esc(s.pitch) + '</span>' : '') + discardLine(s.discards) + revealLine(s.reveals) + (s.dmg > 0 ? '<div class="br-verdict br-through">💥 ' + s.dmg + ' dégât' + (s.dmg > 1 ? 's' : '') + ' d\'arcane</div>' : '') + (s.hurt > 0 ? '<div class="br-verdict br-through">' + (s.loss ? '🩸 −' + s.hurt + ' PV' : '💥 ' + s.hurt + ' dégât' + (s.hurt > 1 ? 's' : '')) + '</div>' : '') + (s.heal > 0 ? '<div class="br-verdict br-heal">❤️ +' + s.heal + ' vie</div>' : '') + preventLine + '</div></div>';
       }
       if (s.type === 'clash') {
         const aw = s.atk.who === 'me' ? 'me' : 'opp';

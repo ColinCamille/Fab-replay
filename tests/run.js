@@ -2637,17 +2637,33 @@ console.log('Bugs Table 1945057 —');
     lifeSeries: { me: [40, 40], opp: [40, 40] },
     handTimeline: [{ pos: 3, cards: ['Solo'] }, { pos: 11, cards: ['A', 'B', 'C'] }],
     turns: [
-      { player: 'Arak', label: 'Arak — Tour 3', turnNumber: 3, hand: [], arsenal: [],
+      { player: 'Osc', label: 'Osc — Tour 3', turnNumber: 3, hand: [], arsenal: [],
         heroForm: { me: 'Osc', opp: 'Arakni, Trap-Door' },   // = forme courante → pas de transfo ici
-        events: [{ type: 'played', player: 'Arak', card: 'Zap', _idx: 4 }] },
-      { player: 'Osc', label: 'Osc — Tour 4', turnNumber: 4, hand: ['A', 'B', 'C'], arsenal: [],
-        heroForm: { me: 'Osc', opp: 'Arakni, Marionette' },   // Trap-Door → Marionette au début de MON tour
-        events: [{ type: 'played', player: 'Osc', card: 'A', _idx: 12 }] }
+        events: [{ type: 'played', player: 'Osc', card: 'Zap', _idx: 4 }] },
+      { player: 'Arak', label: 'Arak — Tour 4', turnNumber: 4, hand: ['A', 'B', 'C'], arsenal: [],
+        heroForm: { me: 'Osc', opp: 'Arakni, Marionette' },   // Trap-Door → Marionette au début de SON tour
+        events: [{ type: 'played', player: 'Arak', card: 'Zap', _idx: 12 }] }
     ]
   });
   const startTrans = transHandTl.steps.find(s => s.stage.type === 'transform' && s.stage.startOfTurn);
   assert(startTrans && /Marionette/.test(startTrans.stage.sub), 'transfo début de tour : marquée startOfTurn (Trap-Door → Marionette)');
   eq(startTrans.state.meHandCards.length, 3, 'transfo début de tour : montre la main de début de tour (3), pas une main intermédiaire (bug 3)');
+
+  // Audit lot 2 : forme changée chez le joueur NON actif (Viserai usurpe pendant
+  // SON tour, vue au début du tour adverse) → étape en FIN de son tour précédent.
+  const lateTl = BR.buildTimeline({
+    myName: 'Osc', oppName: 'Vis',
+    players: { me: { hero: 'Osc', equipment: {} }, opp: { hero: 'Viserai, the Forsaken', equipment: {} } },
+    lifeSeries: { me: [40, 40], opp: [40, 40] },
+    turns: [
+      { player: 'Vis', label: 'Vis — Tour 1', turnNumber: 1, hand: [], arsenal: [], heroForm: { me: 'Osc', opp: 'Viserai, the Forsaken' },
+        events: [{ type: 'played', player: 'Vis', card: 'Zap', _idx: 1 }] },
+      { player: 'Osc', label: 'Osc — Tour 1', turnNumber: 1, hand: [], arsenal: [], heroForm: { me: 'Osc', opp: 'Viserai Usurper' },
+        events: [{ type: 'played', player: 'Osc', card: 'Zip', _idx: 3 }] }
+    ]
+  });
+  const lateTr = lateTl.steps.find(s => s.stage.type === 'transform');
+  assert(lateTr && /Forsaken — Tour 1/.test(lateTr.turn) && !lateTr.stage.startOfTurn, 'transfo du joueur non actif : rangée dans SON tour, pas dans le tour adverse');
 })();
 
 // ---------- FIELD TIMELINE : terrain fidèle par position (jetons éphémères) ----------
@@ -3556,6 +3572,48 @@ console.log('Audit lot 2 (parseur) —');
     '', '=== META ===', 'me: Me', 'opp: Opp'
   ].join('\n');
   eq(Parser.parse(chRaw).turns.find(t => t.turnNumber === 1).chain.map(c => c.card).join('|'), 'Snatch|Bolt of Courage', 'undo : lien de chaîne en trop retiré');
+})();
+
+// ---------- Lot 2 de l'audit : vue Table ----------
+console.log('Audit lot 2 (Table) —');
+(function () {
+  const tlOf = lines => BR.buildTimeline(Parser.parse(['=== Talishar game 96 — test ===', ''].concat(lines, ['', '=== META ===', 'me: Me', 'opp: Opp', 'my_hero: Fai (fai)', 'opp_hero: Kayo (kayo)']).join('\n'))).steps;
+  // Perte de vie : étape explicite, PV appliqués, coup fatal = la perte de vie.
+  const ll = tlOf(["Me's turn 1 has begun.", 'Me played Snatch', 'Opp took 39 damage', 'Combat resolved with a hit for 39 damage',
+    'Processing hit effect for Kiss of Death', 'Opp loses 1 life.', 'Me (Ehecalt) won! 🎉']);
+  const lossStep = ll.find(x => x.stage.type === 'play' && x.stage.loss);
+  assert(lossStep && lossStep.stage.hurt === 1 && lossStep.state.life.opp === 0, 'Table : perte de vie = étape, PV à 0');
+  const end = ll.find(x => x.stage.type === 'end');
+  assert(end && / 0 PV/.test(end.stage.sub) && /coup fatal : Kiss of Death/.test(end.stage.sub) && end.state.life.opp === 0, 'Table : bannière = colonne, coup fatal = perte de vie');
+  // Forfait pour inactivité : PV réels, pas 0.
+  const ff = tlOf(["Me's turn 1 has begun.", 'Me played Snatch', 'Opp took 5 damage', 'Combat resolved with a hit for 5 damage', 'Me (Ehecalt) won! 🎉', '🚩 The opponent forfeited due to inactivity.']);
+  const ffEnd = ff.find(x => x.stage.type === 'end');
+  assert(ffEnd && /Kayo 35 PV/.test(ffEnd.stage.sub) && /forfait/.test(ffEnd.stage.sub), 'Table : forfait = PV réels (35), pas 0');
+  // Dégâts hors combat (Bloodrot Pox en fin de tour) : étape, plus de saut de PV.
+  const bp = tlOf(["Me's turn 1 has begun.", 'Me passed', 'Me passed priority. Attempting to end turn.', 'Opp is about to take 2 damage from Bloodrot Pox', 'Opp took 2 damage', "Opp's turn 1 has begun.", 'Opp passed']);
+  const bpStep = bp.find(x => x.stage.type === 'play' && x.stage.hurt === 2);
+  assert(bpStep && bpStep.stage.card.nm === 'Bloodrot Pox' && bpStep.state.life.opp === 38, 'Table : dégâts hors combat = étape (Bloodrot Pox)');
+  // 0 dégât sans bloqueur : « prévenu », pas « bloqué ».
+  const pv = tlOf(["Me's turn 1 has begun.", 'Me played Snatch', 'Opp took 0 damage', 'Combat resolved with no hit']);
+  const pvClash = pv.find(x => x.stage.type === 'clash');
+  eq(pvClash && pvClash.stage.result, '0 dégât — prévenu', 'Table : 0 dégât sans bloqueur = prévenu');
+  // Révélation sans joueur : annotée sur la carte responsable, sans camp.
+  const rv = tlOf(["Me's turn 1 has begun.", 'Me played Entwine Lightning', '👁️‍🗨️Lightning Press is revealed', 'Opp took 3 damage']);
+  assert(rv.some(x => x.stage.reveals && x.stage.reveals.indexOf('Lightning Press') >= 0), 'Table : « X is revealed » annoté sur la carte');
+  // Suffixe « R » de l'arme double : jamais affiché.
+  const rr = BR.buildTimeline({ myName: 'Me', oppName: 'Opp', players: { me: { hero: 'A', equipment: {} }, opp: { hero: 'B', equipment: { weaponR: { name: 'Orbitoclast', rawName: 'Orbitoclast R' } } } },
+    lifeSeries: { me: [40], opp: [40] }, turns: [{ player: 'Opp', label: 'Opp — Tour 1', turnNumber: 1, hand: [], arsenal: [], field: { me: [], opp: ['Orbitoclast R'] }, grave: { me: [], opp: ['Orbitoclast R'] },
+      events: [{ type: 'played', player: 'Opp', card: 'Zap', _idx: 1 }] }] }).steps;
+  assert(!/ R"/.test(JSON.stringify(rr.map(x => [x.state.oppGrave, x.state.oppTokens]))), 'Table : suffixe « R » jamais affiché');
+  // Miroir : libellés de tour distincts par camp.
+  const mr = BR.buildTimeline({ myName: 'Me', oppName: 'Opp', players: { me: { hero: 'Oscilio', equipment: {} }, opp: { hero: 'Oscilio', equipment: {} } },
+    lifeSeries: { me: [40, 40], opp: [40, 40] }, turns: [
+      { player: 'Me', label: 'Me — Tour 1', turnNumber: 1, hand: [], arsenal: [], events: [{ type: 'played', player: 'Me', card: 'Zap', _idx: 1 }] },
+      { player: 'Opp', label: 'Opp — Tour 1', turnNumber: 1, hand: [], arsenal: [], events: [{ type: 'played', player: 'Opp', card: 'Zip', _idx: 2 }] }] }).steps;
+  const lbls = Array.from(new Set(mr.map(x => x.turn)));
+  eq(lbls.length, 2, 'Table miroir : les tours des deux camps ne sont plus fusionnés');
+  // Jarl Vetreiði == Jarl Vetreidi (pas de fausse transformation).
+  eq(Parser.normName('Jarl Vetreiði'), Parser.normName('Jarl Vetreidi'), 'normName : ð = d');
 })();
 
 // ---------- Bilan ----------
