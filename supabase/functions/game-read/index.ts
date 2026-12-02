@@ -6,7 +6,7 @@
 // (en-tête `x-read-token`) comparé au SHA-256 stocké dans game_read_tokens ;
 // on ne renvoie QUE les parties du user_id associé au jeton.
 //
-//   GET ?game_id=2577664                 → log brut (text/plain) ; si la partie
+//   GET ?game_id=2577664 (ou GUID)       → log brut (text/plain) ; si la partie
 //        a un replay officiel (table `replays`), bloc `=== REPLAY SUMMARY ===`
 //        ajouté à la fin (résumé compact tiré de js/replaybundle.js : état des
 //        deux camps à chaque tour, info cachée comprise, puis une ligne par
@@ -93,7 +93,10 @@ Deno.serve(async (req: Request) => {
   const gameId = url.searchParams.get("game_id");
 
   if (gameId) {
-    if (!/^\d+$/.test(gameId)) return json({ error: "invalid game_id" }, 400);
+    // N° Talishar, ou GUID d'une partie créée depuis son replay sans n° connu (cf. Cloud.isCloudGameId).
+    if (!/^(\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|h[0-9a-f]{32})$/.test(gameId)) {
+      return json({ error: "invalid game_id" }, 400);
+    }
     const { data, error } = await sb.from("games").select("raw")
       .eq("user_id", tok.user_id).eq("game_id", gameId).maybeSingle();
     if (error) return json({ error: error.message }, 500);
