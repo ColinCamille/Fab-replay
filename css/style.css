@@ -618,12 +618,18 @@ footer a{color:var(--text-dim)}
 #scoreboard.sb-wide .hero-meta .hname{font-size:1rem}
 #scoreboard.sb-wide .hero-meta .plife{font-size:1rem}
 #scoreboard.sb-wide .match-mid{flex-direction:row;gap:10px;align-items:baseline}
-#scoreboard.sb-wide .match-verdict{margin:3px 0 0}
+#scoreboard.sb-wide .match-verdict{margin:0}
+/* …et le verdict sur la MÊME ligne que les héros : la hauteur gagnée revient
+   au plateau (qui se cale sur la hauteur restante de la fenêtre). */
+#scoreboard.sb-wide .match-card{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;column-gap:18px;row-gap:6px;padding:6px 16px}
+#scoreboard.sb-wide .match-card .match-health,#scoreboard.sb-wide .match-card .match-trunc{flex:1 0 100%;margin-bottom:0}
 /* Desktop : bandeau + onglets pleine largeur, alignés sur le plateau. */
 @media (min-width: 900px) {
   #scoreboard.sb-wide #matchBanner,
-  #scoreboard.sb-wide .replay-tabs{width:min(94vw,1280px);margin-inline:calc(50% - min(47vw,640px));padding-inline:2px}
-  #scoreboard.sb-wide #matchBanner{padding-top:6px}
+  #scoreboard.sb-wide .replay-tabs{width:min(96vw,2400px);margin-inline:calc(50% - min(48vw,1200px));padding-inline:2px}
+  #scoreboard.sb-wide #matchBanner{padding-top:4px}
+  #scoreboard.sb-wide .replay-tabs{padding-top:8px}
+  #scoreboard.sb-wide .replay-tab-btn{padding-block:6px}
 }
 .eq-empty{font-size:.65rem;color:var(--text-faint);font-style:italic}
 
@@ -1240,9 +1246,11 @@ footer a{color:var(--text-dim)}
    joueur, pitch/deck/cimetière/banni à droite. Tuiles CARRÉES (haut de la
    carte + bande du bas, cf. .br-art.has-img) ; la carte entière reste
    visible au survol (aperçu) et dans le zoom de zone.
-   Mobile d'abord (--t = 36px) ; PC ≥ 900px : colonne « Partie » à droite.
+   Mobile d'abord (--t selon la largeur) ; PC ≥ 900px : colonne « Partie » à droite.
    ============================================================ */
-#boardReplay{position:relative;--t:36px}
+/* Mobile : 7 tuiles + la colonne souple par rangée → la tuile suit la largeur
+   (36px sur un petit téléphone, jusqu'à 64px sur tablette). */
+#boardReplay{position:relative;--t:clamp(36px,calc((100vw - 92px) / 7.4),64px)}
 .br-empty{padding:24px 12px;text-align:center;color:var(--text-dim);font-size:.85rem}
 /* Mobile : une seule colonne. .br-mat et .br-panel s'effacent (display:contents)
    pour que chaque carte « Partie » se place au-dessus / au-dessous de SON
@@ -1250,20 +1258,28 @@ footer a{color:var(--text-dim)}
 .br-wrap{display:flex;flex-direction:column;gap:8px;padding:2px}
 .br-mat,.br-panel{display:contents}
 .br-pl.br-opp{order:1} .br-field.br-opp{order:2} .br-chain{order:3} .br-mid{order:4}
-.br-field.br-me{order:5} .br-pl.br-me{order:6} .br-handrow{order:7} .br-player{order:8}
+.br-field.br-me{order:5} .br-pl.br-me{order:6} .br-player{order:8}
 /* Plein écran (repli CSS, marche partout dont iOS) : le plateau occupe toute la
    fenêtre → fitBoard cale l'échelle sur la hauteur. */
 #boardReplay.br-fs{position:fixed;inset:0;z-index:2000;height:auto;margin:0;width:auto;max-width:none;
   background:var(--bg);overflow-x:hidden;overflow-y:auto;padding:8px}
 
-/* ---------- Champ d'un joueur : grille du tapis (9 colonnes × 3 rangées) ---------- */
+/* ---------- Champ d'un joueur : grille compacte (8 colonnes × 2 rangées) ----------
+   Colonnes : équipement ×2 · arme G · héros · arme D (+ armes créées) · vide
+   central (main / permanents) · pitch-banni · deck-cimetière. Les cases sont
+   placées par nom (grid-area, cf. buildZone). Rangée côté combat : soul,
+   arsenal, permanents. Mobile : la main sur une 3e rangée, côté joueur. */
 .br-field{position:relative;display:grid;
-  grid-template-columns:var(--t) var(--t) minmax(0,1fr) var(--t) var(--t) var(--t) minmax(0,1fr) var(--t) var(--t);
-  grid-template-rows:repeat(3,var(--t));gap:10px 4px;padding:10px 6px;
+  grid-template-columns:var(--t) var(--t) var(--t) var(--t) minmax(var(--t),auto) minmax(0,1fr) var(--t) var(--t);
+  grid-template-rows:var(--t) var(--t) auto;gap:10px 4px;padding:10px 6px;
   background:radial-gradient(120% 120% at 50% 50%,rgba(20,26,41,.72),rgba(10,14,24,.72));
   border:1px solid var(--line);border-radius:12px;transition:box-shadow .2s}
 .br-field.br-active.br-opp{box-shadow:0 0 0 1px rgba(139,107,255,.6),0 0 22px rgba(139,107,255,.16)}
 .br-field.br-active.br-me{box-shadow:0 0 0 1px rgba(201,162,39,.55),0 0 22px rgba(201,162,39,.14)}
+.br-field.br-me{grid-template-areas:"head chest soul ars perm perm ban grave" "arms legs wl hero wr wr pitch deck" "hand hand hand hand hand hand hand hand"}
+.br-field.br-opp{grid-template-rows:auto var(--t) var(--t);
+  grid-template-areas:"hand hand hand hand hand hand hand hand" "head chest wl hero wr wr pitch deck" "arms legs soul ars perm perm ban grave"}
+.br-field.br-opp:not(:has(.br-handcell)){grid-template-rows:var(--t) var(--t);grid-template-areas:"head chest wl hero wr wr pitch deck" "arms legs soul ars perm perm ban grave"}
 .br-cell{position:relative;min-width:0;display:flex;align-items:center;justify-content:center}
 .br-cell-start{justify-content:flex-start}
 .br-wpns{display:flex;align-items:center;gap:inherit;gap:6px}
@@ -1407,6 +1423,8 @@ footer a{color:var(--text-dim)}
   background:rgba(201,162,39,.14);border:1px solid rgba(201,162,39,.38);border-radius:5px;padding:2px 5px;white-space:nowrap}
 /* Carte jouée hors combat : la carte en grand + pastilles (pitch, défausse…). */
 .br-playone{display:flex;flex-direction:column;align-items:center;gap:7px;max-width:100%;min-width:0;align-self:stretch}
+.br-playmeta{display:flex;flex-direction:column;align-items:center;gap:7px;max-width:100%;min-width:0}
+.br-playmeta:empty{display:none}
 .br-pitch-pill,.br-discard-pill,.br-reveal-pill,.br-arc-prevent{display:inline-flex;align-items:center;gap:4px;font:.6rem 'JetBrains Mono',monospace;padding:1px 8px;border-radius:12px;
   max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:break-word;text-align:center}
 .br-pitch-pill{color:#82b4dd;background:#16273655;border:1px solid #2c4a6366}
@@ -1417,13 +1435,16 @@ footer a{color:var(--text-dim)}
 .br-react{font-size:.62rem;color:var(--text-dim);letter-spacing:.05em;text-transform:uppercase;font-weight:600}
 .br-act{font-size:.62rem;color:#f0b429;letter-spacing:.05em;text-transform:uppercase;font-weight:700}
 
-/* ---------- Ma main ---------- */
-.br-handrow{display:flex;align-items:center;justify-content:center;gap:8px;min-height:calc(var(--t) + 6px)}
-.br-handrow .br-zl{display:none}
-/* Main adverse réelle (replay officiel) : au-dessus de SON champ (mobile : même rang). */
-.br-handrow.br-opprow{order:2}
-.br-hand{display:flex;gap:6px;align-items:center;min-width:0;overflow-x:auto;scrollbar-width:none;padding:2px}
+/* ---------- Les mains (dans le champ de leur camp) ---------- */
+.br-handcell{min-width:0}
+.br-handrow{position:relative;display:flex;align-items:center;justify-content:center;gap:8px;max-width:100%;min-width:0;min-height:var(--t)}
+/* Libellé « Ta main » / « Sa main · replay » : étiquette posée en haut à gauche
+   de la main (comme celles des zones), sans prendre de place. */
+.br-handrow .br-zl{position:absolute;top:-8px;left:2px;z-index:3;font-size:.42rem;background:var(--bg);border:1px solid #3a4360;border-radius:4px;padding:2px 4px}
+.br-hand{display:flex;gap:6px;align-items:center;min-width:0;max-width:100%;overflow-x:auto;scrollbar-width:none;padding:2px}
 .br-hand .br-pcard{--pc:var(--t)}
+/* Main en éventail (cf. fitHands) : ombre à gauche pour distinguer les cartes. */
+.br-hand > * + *{box-shadow:-4px 0 8px rgba(0,0,0,.55)}
 .br-handempty{font:.6rem 'JetBrains Mono',monospace;color:var(--text-dim)}
 .br-back{width:var(--t);height:var(--t);flex:0 0 auto;border-radius:7px;border:1px solid #5b1e22;background:linear-gradient(160deg,#7a2a2f,#3c1417);position:relative;box-shadow:inset 0 0 0 2px #0000002e}
 .br-back::after{content:"FaB";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:700 .5rem/1 'JetBrains Mono',monospace;color:#e9c07a99;letter-spacing:.05em}
@@ -1458,6 +1479,8 @@ footer a{color:var(--text-dim)}
 .br-link.br-link-cur .br-link-n{color:var(--accent,var(--gold))}
 .br-link-b{display:flex;flex-direction:row;gap:5px;flex:1 1 auto;min-width:0;overflow:hidden;align-items:baseline}
 .br-link-t{font:600 .62rem 'Inter',sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.br-link-p{display:inline-flex;align-items:center;gap:2px;flex:0 0 auto;font:800 .72rem 'Inter',sans-serif;color:var(--text)}
+.br-link-p .br-ico{width:.8em;height:.8em;color:var(--text-dim)}
 .br-link-r{font:600 .6rem 'Inter',sans-serif;white-space:nowrap}
 .br-link-r.br-through{color:#f08a8e} .br-link-r.br-blocked{color:#7fd4a1} .br-link-r.br-interrupted{color:var(--text-dim)}
 .br-chain-empty{display:none;font:.6rem 'Inter',sans-serif;color:var(--text-dim)}
@@ -1516,30 +1539,42 @@ footer a{color:var(--text-dim)}
 /* ---- PC : plateau [tapis | colonne Partie] + barre de lecture en dessous,
    alignés sur les onglets. Cartes de 56px. ---- */
 @media (min-width: 900px) {
-  #boardReplay{--t:56px;width:min(94vw,1280px);margin-inline:calc(50% - min(47vw,640px))}
-  .br-wrap{display:grid;grid-template-columns:minmax(0,1fr) 232px;grid-template-areas:"mat side" "bar bar";gap:10px 12px}
-  .br-mat{display:flex;flex-direction:column;gap:8px;grid-area:mat;min-width:0;padding:12px;border:1px solid var(--line);border-radius:14px;
+  /* Largeur : quasi toute la fenêtre — fitBoard zoome selon la HAUTEUR libre,
+     la largeur ne doit pas brider le zoom (avant : 1280px max → 75px de tuile). */
+  #boardReplay{--t:56px;width:min(96vw,2400px);margin-inline:calc(50% - min(48vw,1200px))}
+  .br-wrap{display:grid;grid-template-columns:minmax(0,1fr) 232px;grid-template-areas:"mat side" "bar bar";gap:8px 12px}
+  .br-mat{display:flex;flex-direction:column;gap:6px;grid-area:mat;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:14px;
     background:radial-gradient(150% 100% at 50% 42%,#16223b,#0a0e18 82%);box-shadow:inset 0 0 90px rgba(0,0,0,.5)}
   .br-panel{display:flex;flex-direction:column;gap:10px;grid-area:side;min-width:0}
-  .br-player{grid-area:bar;flex-wrap:nowrap;gap:14px}
-  .br-field{gap:10px;padding:10px 12px}
+  .br-player{grid-area:bar;flex-wrap:nowrap;gap:14px;padding:6px 10px}
+  .br-tool{width:40px;height:40px}
+  /* 2 rangées par camp : la main dans le vide central, à côté du héros. */
+  .br-field{gap:10px 8px;padding:9px 12px;grid-template-rows:var(--t) var(--t)}
+  .br-field.br-me{grid-template-areas:"head chest soul ars perm perm ban grave" "arms legs wl hero wr hand pitch deck"}
+  .br-field.br-opp,.br-field.br-opp:not(:has(.br-handcell)){grid-template-rows:var(--t) var(--t);
+    grid-template-areas:"head chest wl hero wr hand pitch deck" "arms legs soul ars perm perm ban grave"}
+  .br-handrow .br-zl{font-size:.46rem}
   .br-perm .br-zl{display:inline}
   .br-zl,.br-slot{font-size:.5rem}
   .br-slot-tag{font-size:.46rem;top:-8px}
   .br-lab,.br-zcard .br-nm,.br-pcard .br-nm,.br-tok .br-nm{font-size:.5rem;padding-top:10px}
-  .br-lane{min-height:190px;padding:10px 8px}
-  .br-duel{gap:24px}
-  .br-pcard{--pc:92px}
-  .br-pcard.br-atkcard{--pc:120px}
-  .br-pumps .br-pcard{--pc:50px}
-  .br-pcard.br-lg{--pc:150px}
-  .br-num{font-size:3.2rem}
+  .br-lane{min-height:120px;padding:4px 8px;gap:4px}
+  /* Défense plus large que l'attaque : 3-4 bloqueurs tiennent sur une ligne. */
+  .br-duel{gap:20px;grid-template-columns:minmax(0,1fr) auto minmax(0,1.5fr)}
+  .br-playone{flex-direction:row;justify-content:center;gap:16px}
+  .br-playmeta{align-items:flex-start;max-width:46%}
+  /* Bande de combat resserrée (le plateau entier est zoomé ensuite) : la
+     hauteur gagnée revient aux cartes du tapis. */
+  .br-pcard{--pc:72px}
+  .br-pcard.br-atkcard{--pc:88px}
+  .br-pumps .br-pcard{--pc:42px}
+  .br-pcard.br-lg{--pc:112px}
+  .br-num{font-size:2.6rem}
   .br-vs{font-size:.7rem}
   .br-verdict{font-size:.74rem;padding:5px 12px}
   .br-duel-who{font-size:.54rem}
-  .br-big{font-size:1.45rem}
-  .br-sub{font-size:.9rem}
-  .br-handrow .br-zl{display:inline}
+  .br-big{font-size:1.3rem}
+  .br-sub{font-size:.85rem}
   /* Colonne Partie : cartes empilées, chaîne verticale. */
   .br-pl{flex-direction:column;align-items:stretch;padding:10px 14px;border-radius:12px;gap:1px}
   .br-pl-top{justify-content:space-between}
@@ -1552,7 +1587,8 @@ footer a{color:var(--text-dim)}
   .br-chain-list{flex-direction:column;flex-wrap:nowrap;justify-content:flex-start;overflow-y:auto;min-height:0}
   .br-link{border-radius:10px;padding:7px 10px;gap:9px}
   .br-link-b{flex-direction:column;gap:1px}
-  .br-link-t{font-size:.7rem}
+  .br-link-t{font-size:.7rem;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.2;overflow-wrap:anywhere}
+  .br-link-p{font-size:.95rem;margin-left:auto}
   .br-link-r{font-size:.64rem}
   .br-chain-empty{display:block}
   /* Barre : boutons | piste | libellé | plein écran. */
@@ -1629,3 +1665,8 @@ header .brand{margin-bottom:0}
   gap:12px; flex-wrap:wrap; background:rgba(139,107,255,.12); border:1px solid rgba(139,107,255,.35);
   border-radius:10px; padding:9px 16px; color:#cdbfff; font-size:.84rem}
 .fbanner button{background:none; border:none; color:var(--text); cursor:pointer; font:inherit; font-size:.82rem; text-decoration:underline}
+/* Mobile / tablette (fenêtré) : la barre de lecture reste collée en bas de
+   l'écran tant que le plateau est visible — plus besoin de défiler pour avancer. */
+@media (max-width:899px){
+  .br-player{position:sticky;bottom:0;z-index:5;box-shadow:0 -6px 18px rgba(0,0,0,.45)}
+}

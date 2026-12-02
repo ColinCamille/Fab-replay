@@ -1205,19 +1205,20 @@
     return (w.length > 1 && w[0].length <= 3) ? w.slice(0, 2).join(' ') : w[0];
   }
 
-  // Champ d'un joueur, disposé comme le TAPIS OFFICIEL (et le plateau Talishar) :
-  // grille 9 colonnes × 3 rangées —
-  //   col. 1 : tête / torse / jambes · col. 2 : bras · col. 4-5-6 : arme G, HÉROS, arme D
-  //   col. 8 : pitch (+ soul) · col. 9 : deck, cimetière, banni
-  //   rangée côté combat : permanents/jetons · rangée côté joueur : arsenal, banni.
-  // Les colonnes 3 et 7 (1fr) absorbent la largeur : le héros reste au centre.
-  // Les IDs des emplacements dynamiques sont conservés pour render().
-  function buildZone(side, pl, hasSoul) {
+  // Champ d'un joueur — disposition COMPACTE en 2 rangées (cartes ~1,5× plus
+  // grandes qu'avec les 3 rangées du tapis officiel) :
+  //   bloc équipement 2×2 (tête, torse / bras, jambes) · arme G, HÉROS, arme D ·
+  //   la MAIN dans le vide central · pitch/deck/banni/cimetière en 2×2 ;
+  //   rangée côté combat : soul, arsenal (devant le héros), permanents.
+  // Le placement vit dans le CSS (grid-template-areas par camp et par largeur) :
+  // chaque case ne porte que son nom de zone (--a). Sur mobile la main passe sur
+  // sa propre rangée, pleine largeur (côté joueur). Les IDs des emplacements
+  // dynamiques sont conservés pour render().
+  function buildZone(side, pl, hasSoul, handHtml) {
     const e = pl.equipment || {};
     const nm = k => (e[k] && e[k].name) || '—';
     const S = side === 'me' ? 'm' : 'o';
-    const near = side === 'me' ? 1 : 3, far = side === 'me' ? 3 : 1;   // rangée côté combat / côté joueur
-    const at = (r, c, html, cls) => '<div class="br-cell' + (cls ? ' ' + cls : '') + '" style="grid-row:' + r + ';grid-column:' + c + '">' + html + '</div>';
+    const at = (area, html, cls) => '<div class="br-cell' + (cls ? ' ' + cls : '') + '" style="grid-area:' + area + '">' + html + '</div>';
     // Emplacement de zone : libellé TOUJOURS visible (vide = texte dans le cadre
     // pointillé ; rempli = étiquette « Cimetière 7 » posée sur la carte).
     const slot = (id, cls, label) => '<div class="br-slot ' + cls + '" id="br-' + id + '" data-label="' + label + '">' + label + '</div>';
@@ -1233,20 +1234,21 @@
     const bornTile = cw => '<div class="br-gcard br-' + side + ' br-wpn br-unborn" data-equip="' + esc(cw.key) + '" data-born="' + esc(cw.key) + '"><div class="br-art" data-card="' + esc(cw.name) + '"></div><div class="br-lab">' + esc(cw.name) + '</div></div>';
     const createdWpns = (pl.createdWeapons || []).map(bornTile).join('');
     return (
-      at(1, 1, gcard(side, 'head', nm('head'))) +
-      at(2, 1, gcard(side, 'chest', nm('chest'))) +
-      at(3, 1, gcard(side, 'legs', nm('legs'))) +
-      at(2, 2, gcard(side, 'arms', nm('arms'))) +
-      at(2, 4, wpnTile(e.weaponL, 'weaponL')) +
-      at(2, 5, gcard(side, 'hero', pl.hero || '?', true)) +
-      at(2, '6 / 8', '<div class="br-wpns">' + wpnTile(e.weaponR, 'weaponR') + createdWpns + '</div>', 'br-cell-start') +
-      at(2, 8, slot(S + 'Pitch', 'p-pitch', 'Pitch')) +
-      at(2, 9, '<div class="br-deck p-deck" title="Deck (taille au début du tour)"><span class="br-slot-tag" id="br-' + S + 'Deck">Deck</span></div>') +
-      at(near, 9, slot(S + 'Grave', 'p-grave', 'Cimetière')) +
-      at(far, 9, slot(S + 'Banish', 'p-banish', 'Banni')) +
-      at(far, 5, slot(S + 'Arsenal', 'br-arsenal', 'Arsenal')) +
-      (hasSoul ? at(far, 8, slot(S + 'Soul', 'p-soul', 'Soul')) : '') +
-      at(near, '2 / 8', '<div class="br-perm"><span class="br-zl">Permanents</span><div class="br-tokrow" id="br-' + (side === 'me' ? 'meTok' : 'oppTok') + '"></div></div>')
+      at('head', gcard(side, 'head', nm('head'))) +
+      at('chest', gcard(side, 'chest', nm('chest'))) +
+      at('arms', gcard(side, 'arms', nm('arms'))) +
+      at('legs', gcard(side, 'legs', nm('legs'))) +
+      at('wl', wpnTile(e.weaponL, 'weaponL')) +
+      at('hero', gcard(side, 'hero', pl.hero || '?', true)) +
+      at('wr', '<div class="br-wpns">' + wpnTile(e.weaponR, 'weaponR') + createdWpns + '</div>', 'br-cell-start') +
+      at('pitch', slot(S + 'Pitch', 'p-pitch', 'Pitch')) +
+      at('deck', '<div class="br-deck p-deck" title="Deck (taille au début du tour)"><span class="br-slot-tag" id="br-' + S + 'Deck">Deck</span></div>') +
+      at('grave', slot(S + 'Grave', 'p-grave', 'Cimetière')) +
+      at('ban', slot(S + 'Banish', 'p-banish', 'Banni')) +
+      at('ars', slot(S + 'Arsenal', 'br-arsenal', 'Arsenal')) +
+      (hasSoul ? at('soul', slot(S + 'Soul', 'p-soul', 'Soul')) : '') +
+      at('perm', '<div class="br-perm"><span class="br-zl">Permanents</span><div class="br-tokrow" id="br-' + (side === 'me' ? 'meTok' : 'oppTok') + '"></div></div>') +
+      (handHtml ? at('hand', handHtml, 'br-handcell') : '')
     );
   }
 
@@ -1291,11 +1293,9 @@
     container.innerHTML =
       '<div class="br-wrap">' +
         '<div class="br-mat">' +
-          (GAME.replay ? '<div class="br-handrow br-opprow"><span class="br-zl" title="Main adverse réelle au début de chaque tour (replay officiel Talishar)">Sa main · replay</span><div class="br-hand br-opp" id="br-oppHand"></div></div>' : '') +
-          '<div class="br-field br-opp" id="br-fOpp">' + buildZone('opp', P.opp, data.usesSoul.opp) + '</div>' +
+          '<div class="br-field br-opp" id="br-fOpp">' + buildZone('opp', P.opp, data.usesSoul.opp, GAME.replay ? '<div class="br-handrow br-opprow"><span class="br-zl" title="Main adverse réelle au début de chaque tour (replay officiel Talishar)">Sa main · replay</span><div class="br-hand br-opp" id="br-oppHand"></div></div>' : '') + '</div>' +
           '<div class="br-mid"><div class="br-lane" id="br-stage"></div></div>' +
-          '<div class="br-field br-me br-active" id="br-fMe">' + buildZone('me', P.me, data.usesSoul.me) + '</div>' +
-          '<div class="br-handrow"><span class="br-zl">Ta main</span><div class="br-hand br-me" id="br-myHand"></div></div>' +
+          '<div class="br-field br-me br-active" id="br-fMe">' + buildZone('me', P.me, data.usesSoul.me, '<div class="br-handrow"><span class="br-zl">Ta main</span><div class="br-hand br-me" id="br-myHand"></div></div>') + '</div>' +
         '</div>' +
         '<aside class="br-panel" aria-label="Partie">' +
           plCard('opp') +
@@ -1385,7 +1385,9 @@
         const preventLine = ((s.prevent && s.prevent.length) || prevented > 0)
           ? '<div class="br-arc-prevent">🛡 ' + (s.threat ? ('menacé ' + s.threat + ' → ' + (s.dmg || 0)) : 'prévention') + (prevented > 0 ? ' (−' + prevented + ')' : '') + (s.prevent && s.prevent.length ? ' · adv pitch ' + esc(s.prevent.join(', ')) : '') + '</div>'
           : '';
-        return '<div class="br-playone br-' + s.side + '">' + pcard(s.card, s.side, true) + (s.act ? '<span class="br-act">⚡ activé</span>' : '') + (s.reaction ? '<span class="br-react">↩ réaction</span>' : '') + (s.token ? '<span class="br-act">✨ jeton</span>' : '') + (s.banish ? '<span class="br-react">🗑 banni</span>' : '') + (s.soul ? '<span class="br-react">📿 chargée (soul)</span>' : '') + (s.chosen ? '<span class="br-chosen">🃏 ' + esc(s.chosen) + ' choisie</span>' : '') + (s.pitch ? '<span class="br-pitch-pill">🔷 pitch ' + esc(s.pitch) + '</span>' : '') + discardLine(s.discards) + revealLine(s.reveals) + (s.dmg > 0 ? '<div class="br-verdict br-through">💥 ' + s.dmg + ' dégât' + (s.dmg > 1 ? 's' : '') + ' d\'arcane</div>' : '') + (s.heal > 0 ? '<div class="br-verdict br-heal">❤️ +' + s.heal + ' vie</div>' : '') + preventLine + '</div>';
+        // Carte en grand + ses pastilles (regroupées : sur PC elles passent à
+        // DROITE de la carte → bande de combat moins haute).
+        return '<div class="br-playone br-' + s.side + '">' + pcard(s.card, s.side, true) + '<div class="br-playmeta">' + (s.act ? '<span class="br-act">⚡ activé</span>' : '') + (s.reaction ? '<span class="br-react">↩ réaction</span>' : '') + (s.token ? '<span class="br-act">✨ jeton</span>' : '') + (s.banish ? '<span class="br-react">🗑 banni</span>' : '') + (s.soul ? '<span class="br-react">📿 chargée (soul)</span>' : '') + (s.chosen ? '<span class="br-chosen">🃏 ' + esc(s.chosen) + ' choisie</span>' : '') + (s.pitch ? '<span class="br-pitch-pill">🔷 pitch ' + esc(s.pitch) + '</span>' : '') + discardLine(s.discards) + revealLine(s.reveals) + (s.dmg > 0 ? '<div class="br-verdict br-through">💥 ' + s.dmg + ' dégât' + (s.dmg > 1 ? 's' : '') + ' d\'arcane</div>' : '') + (s.heal > 0 ? '<div class="br-verdict br-heal">❤️ +' + s.heal + ' vie</div>' : '') + preventLine + '</div></div>';
       }
       if (s.type === 'clash') {
         const aw = s.atk.who === 'me' ? 'me' : 'opp';
@@ -1457,6 +1459,23 @@
       for (let k = 0; k < n; k++) { const b = document.createElement('div'); b.className = 'br-back'; el.appendChild(b); }
       if (!count) el.innerHTML = '<span class="br-handempty">' + emptyTxt + '</span>';
     }
+    // Main trop large pour le vide central (6-7 cartes) : les cartes se
+    // CHEVAUCHENT (éventail) au lieu de défiler hors de vue — toutes restent
+    // visibles, survol/toucher pour les lire. Recalculé à chaque rendu et
+    // re-disposition (la place dépend de la largeur).
+    function fitHands() {
+      container.querySelectorAll('.br-hand').forEach(el => {
+        const cards = [...el.children].filter(c => !c.classList.contains('br-handempty'));
+        cards.forEach(c => { c.style.marginLeft = ''; });
+        if (cards.length < 2) return;
+        const over = el.scrollWidth - el.clientWidth;
+        if (over <= 0) return;
+        const w = cards[0].offsetWidth || 0;
+        const gap = parseFloat(getComputedStyle(el).columnGap) || 0;
+        const m = Math.min(Math.ceil(over / (cards.length - 1)) + gap, w * 0.7);
+        cards.slice(1).forEach(c => { c.style.marginLeft = -Math.round(m - gap) + 'px'; });
+      });
+    }
     function renderHands(s) {
       const oh = $('#br-oppHand');
       if (oh) {
@@ -1471,10 +1490,11 @@
       const mh = $('#br-myHand');
       if (s.meFaceUp) {
         mh.innerHTML = '';
-        if (!s.meHandCards.length) { mh.innerHTML = '<span class="br-handempty">main vide</span>'; return; }
+        if (!s.meHandCards.length) { mh.innerHTML = '<span class="br-handempty">main vide</span>'; fitHands(); return; }
         const hp = s.meHandPitches || [];
         s.meHandCards.forEach((c, k) => { const cp = (hp[k] === 1 || hp[k] === 2 || hp[k] === 3) ? hp[k] : null; const d = document.createElement('div'); d.className = 'br-pcard br-me br-inhand'; d.innerHTML = '<div class="br-art" data-card="' + esc(c) + '"' + (cp ? ' data-pitch="' + cp + '"' : '') + '></div><div class="br-nm">' + esc(c) + '</div>'; mh.appendChild(d); });
       } else backs(mh, s.meHandCount, 'main vide');
+      fitHands();
     }
     function applyEquipState(zoneSel, goneArr, usedArr) {
       const zone = $(zoneSel); if (!zone) return;
@@ -1580,11 +1600,15 @@
         n++;
         const dv = c.atk.who === 'me' ? 'opp' : 'me';
         const lost = k > 0 ? steps[k].state.life[dv] - steps[k - 1].state.life[dv] : 0;
-        const what = esc(c.atk.nm) + (c.pumps && c.pumps.length ? ' + ' + esc(c.pumps.map(x => x.nm).join(' + ')) : '') + (c.atk.power != null ? ' · ' + c.atk.power : '');
+        // Nom (+ renforts) sur 2 lignes max, nom complet en infobulle ; la
+        // puissance a sa propre pastille → jamais masquée par la coupe du nom.
+        const whatTxt = c.atk.nm + (c.pumps && c.pumps.length ? ' + ' + c.pumps.map(x => x.nm).join(' + ') : '');
+        const what = esc(whatTxt);
+        const pw = c.atk.power != null ? '<span class="br-link-p" title="Attaque effective">' + SWORD + esc(c.atk.power) + '</span>' : '';
         const res = c.verdict === 'through' ? ('touché' + (lost < 0 ? ' · ' + String(lost).replace('-', '−') + ' PV' : ''))
           : c.verdict === 'interrupted' ? 'interrompu'
           : ('bloqué' + (c.atk.def != null ? ' · ' + c.atk.def + ' en défense' : ''));
-        links += '<div class="br-link' + (k === i ? ' br-link-cur' : '') + '"><span class="br-link-n">' + n + '</span><div class="br-link-b"><span class="br-link-t">' + what + '</span><span class="br-link-r br-' + c.verdict + '">' + res + '</span></div></div>';
+        links += '<div class="br-link' + (k === i ? ' br-link-cur' : '') + '"><span class="br-link-n">' + n + '</span><div class="br-link-b"><span class="br-link-t" title="' + what + '">' + what + '</span><span class="br-link-r br-' + c.verdict + '">' + res + '</span></div>' + pw + '</div>';
       }
       $('#br-chainList').innerHTML = links || '<span class="br-chain-empty">Pas d\'attaque ce tour (pour l\'instant)</span>';
       container.querySelectorAll('.br-seg').forEach((el, gi) => {
@@ -1829,8 +1853,8 @@
         // s'étalait en largeur avec des cartes minuscules. On le ZOOME pour qu'il
         // remplisse la HAUTEUR de l'écran : disposé sur une largeur réduite
         // d'autant (availW / k), puis mis à l'échelle ×k → pleine largeur, cartes,
-        // textes et chaîne agrandis ensemble. Hauteur visée : l'écran entier (en
-        // fenêtré, l'en-tête défile et le plateau occupe alors tout l'écran).
+        // textes et chaîne agrandis ensemble. Hauteur visée : l'écran entier en plein écran (en
+        // fenêtré, ce qui reste sous l'en-tête de la page).
         // Fenêtré : jamais plus petit qu'avant (k ≥ 1). Bornes : ZOOM_MAX, et la
         // largeur incompressible du contenu (re-mesurée après re-disposition).
         // Le tapis se comprime en largeur (colonne minmax(0,1fr)) au lieu de
@@ -1838,7 +1862,11 @@
         // chevauchent sans que la largeur mesurée le montre → plancher + contrôle
         // des débordements (seulement s'il n'y en avait pas en pleine largeur).
         const ZOOM_MAX = 2.2, MIN_LAYOUT_W = 960;
-        const fullH = window.innerHeight - 12;
+        // Hauteur visée : plein écran = la fenêtre ; fenêtré = ce qui reste SOUS
+        // l'en-tête de la page (position du plateau page remontée en haut) → la
+        // barre de lecture reste visible à l'ouverture, sans défiler.
+        const docTop = container.getBoundingClientRect().top + (window.scrollY || window.pageYOffset || 0);
+        const fullH = fs ? window.innerHeight - 12 : window.innerHeight - docTop - 12;
         const lo = fs ? 0 : 1;
         const ovf = () => [...wrap.querySelectorAll('.br-mat, .br-field, .br-lane')].some(e => e.scrollWidth > e.clientWidth + 2);
         const ovf0 = ovf();
@@ -1883,7 +1911,7 @@
     function fitSegLabels() {
       container.querySelectorAll('.br-seg-l').forEach(l => { l.style.visibility = ''; if (l.scrollWidth > l.clientWidth + 1) l.style.visibility = 'hidden'; });
     }
-    function relayout() { const w = container.querySelector('.br-wrap'); if (w) w.style.transform = ''; stabilizeStage(); fitBoard(); fitSegLabels(); }
+    function relayout() { const w = container.querySelector('.br-wrap'); if (w) w.style.transform = ''; stabilizeStage(); fitBoard(); fitHands(); fitSegLabels(); }
 
     if (window.ResizeObserver) {
       let raf = 0, lastW = -1;
