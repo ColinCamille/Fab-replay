@@ -845,6 +845,7 @@ footer a{color:var(--text-dim)}
 #dashboardBody .freset{margin-left:auto;background:transparent;border:1px solid var(--line);color:var(--text-dim);border-radius:999px;padding:7px 13px;font-size:.74rem;font-weight:600;font-family:'Inter',sans-serif;cursor:pointer;transition:.15s}
 #dashboardBody .freset:hover{border-color:var(--red);color:var(--red)}
 #dashboardBody .freset[hidden]{display:none}
+#dashboardBody .fchip[hidden]{display:none}   /* filtre « tag » masqué sans tag (display:inline-flex écrasait hidden) */
 #dashboardBody .fai{background:transparent;border:1px solid var(--line);color:var(--text-dim);border-radius:999px;padding:7px 13px;font-size:.74rem;font-weight:600;font-family:'Inter',sans-serif;cursor:pointer;transition:.15s;white-space:nowrap}
 #dashboardBody .fai:hover{border-color:var(--accent-dim);color:var(--text)}
 #dashboardBody .fai[aria-pressed="true"]{border-color:var(--accent-dim);color:var(--accent);background:var(--panel-2)}

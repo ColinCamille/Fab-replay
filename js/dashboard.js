@@ -19,6 +19,12 @@
     return String(s || '').trim().toLowerCase();
   };
 
+  // Clé de RECHERCHE (historique, cartes) : minuscules, sans accents, lettres
+  // nordiques translittérées (« Vetreidi » trouve « Jarl Vetreiði »).
+  const searchKey = s => String(s == null ? '' : s).toLowerCase()
+    .replace(/ð/g, 'd').replace(/þ/g, 'th').replace(/æ/g, 'ae').replace(/œ/g, 'oe').replace(/ø/g, 'o').replace(/ß/g, 'ss').replace(/ł/g, 'l')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+
   // ---------- Extracteurs élémentaires ----------
 
   // Issue de la partie du point de vue du joueur local : true/false/null.
@@ -512,7 +518,14 @@
   }
   function ensureToast() { if (!D.getElementById('hxToast')) { const t = D.createElement('div'); t.id = 'hxToast'; t.className = 'hx-toast'; D.body.appendChild(t); } }
   let _toastT = null;
-  function toast(msg) { const t = D.getElementById('hxToast'); if (!t) return; t.textContent = msg; t.classList.add('show'); clearTimeout(_toastT); _toastT = setTimeout(() => t.classList.remove('show'), 1600); }
+  function toast(msg, ms) {
+    ensureToast();
+    const t = D.getElementById('hxToast'); if (!t) return;
+    clearTimeout(_toastT);
+    if (!msg) { t.classList.remove('show'); return; }
+    t.textContent = msg; t.classList.add('show');
+    _toastT = setTimeout(() => t.classList.remove('show'), ms || 1600);
+  }
 
   // ---------- Carrousel ----------
   function hcardHTML(o) {
@@ -538,13 +551,24 @@
     D.getElementById('hxCur').textContent = state.hero || 'Tous les héros';
   }
 
+  // Verdict de tendance (pur) : winrate cumulé à mi-parcours vs à la fin.
+  // En dessous de TREND_MIN parties décidées, pas de verdict (null) : sur 2 ou
+  // 3 parties, « ▲ en progrès » ne veut rien dire.
+  const TREND_MIN = 10;
+  function trendVerdict(t) {
+    if (!t || t.length < TREND_MIN) return null;
+    const half = Math.floor(t.length / 2), early = t[half - 1].winrate, late = t[t.length - 1].winrate;
+    if (Math.abs(late - early) < 6) return 'flat';
+    return late > early ? 'up' : 'down';
+  }
+
   // ---------- Vue d'ensemble : identité + KPIs ----------
   function renderId() {
     const g = _A.global, ongoing = g.games - g.decided;
-    const t = _A.trend, half = Math.floor(t.length / 2);
-    const early = half ? t[half - 1].winrate : null, late = t.length ? t[t.length - 1].winrate : null;
-    let trend = '<span class="trend flat">— stable</span>';
-    if (early != null && late != null && Math.abs(late - early) >= 6) trend = late > early ? '<span class="trend up">▲ en progrès</span>' : '<span class="trend down">▼ en baisse</span>';
+    const tr = trendVerdict(_A.trend);
+    const trend = tr === 'up' ? '<span class="trend up">▲ en progrès</span>'
+      : tr === 'down' ? '<span class="trend down">▼ en baisse</span>'
+      : tr === 'flat' ? '<span class="trend flat">— stable</span>' : '';
     const hero = state.hero;
     const full = hero || 'Toutes les parties';
     const sub = hero ? '' : (_L.byMyHero.filter(m => m.hero !== '(inconnu)').length + ' héros joués');
@@ -701,8 +725,8 @@
     const showCharged = (_A.cardPerf || []).some(c => c.charged > 0);
     const cols = CARD_COLS.filter(col => (col.key !== 'cycled' || showCycled) && (col.key !== 'charged' || showCharged));
     const total = (_A.cardPerf || []).filter(c => c.played || c.blocked || c.timesHit || c.cycled || c.charged);
-    const qn = norm(state.cardQ);
-    const filtered = qn ? total.filter(c => norm(c.name).indexOf(qn) >= 0) : total;
+    const qn = searchKey(state.cardQ);
+    const filtered = qn ? total.filter(c => searchKey(c.name).indexOf(qn) >= 0) : total;
     // Tri sur la valeur RÉELLEMENT AFFICHÉE (donc sur le % en mode « % ») ; à
     // égalité, ordre alphabétique. Les valeurs absentes passent sous zéro.
     const dir = state.cardSort.dir === 'desc' ? -1 : 1;
@@ -756,13 +780,13 @@
       gactsHTML(e) + '</div>';
   }
   function histList() {
-    const qn = norm(state.q);
+    const qn = searchKey(state.q);
     return _A.kept.slice().sort((a, b) => (Date.parse(dateOf(b.record) || '') || 0) - (Date.parse(dateOf(a.record) || '') || 0)).filter(e => {
       const o = outcome(e.record);
       if (state.res === 'win' && o !== true) return false;
       if (state.res === 'loss' && o !== false) return false;
       if (state.fav && !e.favorite) return false;
-      if (qn) { const hay = norm([myHeroOf(e.record), oppHeroOf(e.record), e.record.format].concat(entryTags(e)).filter(Boolean).join(' ')); if (hay.indexOf(qn) < 0) return false; }
+      if (qn) { const hay = searchKey([myHeroOf(e.record), oppHeroOf(e.record), e.record.format].concat(entryTags(e)).filter(Boolean).join(' ')); if (hay.indexOf(qn) < 0) return false; }
       return true;
     });
   }
@@ -870,6 +894,9 @@
     const ai = D.getElementById('hxAI'); if (ai) { ai.setAttribute('aria-pressed', state.includeAI); ai.textContent = '🤖 IA ' + (state.includeAI ? 'incluse' : 'exclue'); }
     const active = !!state.format || !!state.opp || !!state.tag || state.period !== 'all' || state.includeAI;
     const r = D.getElementById('hxReset'); if (r) r.hidden = !active;
+    // Résultat (Toutes / Victoires / Défaites) : remis à « Toutes » au changement
+    // de héros → les boutons doivent suivre l'état.
+    const rs = D.getElementById('hxRes'); if (rs) rs.querySelectorAll('button[data-res]').forEach(x => x.setAttribute('aria-pressed', x.dataset.res === state.res));
   }
 
   // ---------- Orchestration ----------
@@ -878,8 +905,12 @@
     _L = lifeAgg();
     const heroes = _L.byMyHero.filter(m => m.hero !== '(inconnu)' && m.games > 0).map(m => m.hero);
     if (state.hero && heroes.indexOf(state.hero) < 0) state.hero = null;
+    // Facettes AVANT l'agrégat : elles retirent un adversaire / tag devenu absent
+    // de la tranche (ex. héros changé) ; sinon les stats seraient calculées avec
+    // ce filtre fantôme (« 0 partie ») alors que le sélecteur affiche « Tous ».
+    updateFormatFacets(); updateOppFacets(); updateTagFacets();
     _A = statsAgg();
-    themeHero(); updateFormatFacets(); updateOppFacets(); updateTagFacets(); syncFilters();
+    themeHero(); syncFilters();
     renderCarousel(); renderStats(); renderHistory();
   }
 
@@ -1116,6 +1147,6 @@
   function refresh() { if (_built) renderAll(); }
 
   // Exports : cœur d'agrégation (Node + navigateur) + API de rendu (navigateur).
-  root.Dashboard = { aggregate, cardCellValue, outcome, oppHeroOf, dateOf, mount, refresh, getHero: function () { return state.hero; }, applyHeroTheme: themeFor, restoreTheme: function () { themeFor(state.hero); } };
+  root.Dashboard = { aggregate, cardCellValue, searchKey, trendVerdict, toast, outcome, oppHeroOf, dateOf, mount, refresh, getHero: function () { return state.hero; }, applyHeroTheme: themeFor, restoreTheme: function () { themeFor(state.hero); } };
   if (typeof module === 'object' && module.exports) module.exports = root.Dashboard;
 })(typeof self !== 'undefined' ? self : this);

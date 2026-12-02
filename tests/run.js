@@ -3463,6 +3463,20 @@ async function cloudSyncTests() {
   eq(threw, true, 'compte : page en erreur → exception (jamais de liste tronquée)');
 }
 
+// ---------- Tableau de bord : recherche et tendance (lot 3 de l'audit) ----------
+{
+  const D = require('../js/dashboard.js');
+  eq(D.searchKey('Jarl Vetreiði'), 'jarl vetreidi', 'recherche : ð → d');
+  assert(D.searchKey('Jarl Vetreiði').indexOf(D.searchKey('Vetreidi')) >= 0, 'recherche : « Vetreidi » trouve Jarl Vetreiði');
+  eq(D.searchKey('  Éclat  Brûlé '), 'eclat brule', 'recherche : accents et espaces');
+  const tr = (...w) => w.map((x, i) => ({ winrate: x, n: i + 1 }));
+  eq(D.trendVerdict(tr(0, 100)), null, 'tendance : pas de verdict sur 2 parties');
+  eq(D.trendVerdict(tr(0, 0, 0, 0, 0, 0, 0, 0, 0)), null, 'tendance : pas de verdict sous 10 parties');
+  eq(D.trendVerdict(tr(0, 0, 0, 0, 20, 30, 40, 50, 60, 70)), 'up', 'tendance : en progrès sur 10 parties');
+  eq(D.trendVerdict(tr(80, 80, 80, 80, 80, 70, 60, 50, 40, 30)), 'down', 'tendance : en baisse');
+  eq(D.trendVerdict(tr(50, 50, 50, 50, 50, 50, 50, 50, 50, 52)), 'flat', 'tendance : stable');
+}
+
 // ---------- Bilan ----------
 replayGrabberTests().catch(e => { failed++; console.error('  ✗ replay grabber : ' + e.stack); })
   .then(() => heroImageTests()).catch(e => { failed++; console.error('  ✗ images héros : ' + e.stack); })
