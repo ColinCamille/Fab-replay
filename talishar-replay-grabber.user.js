@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         Talishar Replay Grabber (TEST)
+// @name         Fab-replay Grabber
 // @namespace    camille.fab.tools.replay
-// @version      0.3.0
+// @version      0.3.1
 // @description  Envoie chaque partie terminée à ton compte Fab-replay depuis son replay OFFICIEL Talishar (états complets des deux joueurs) : sauvegarde le replay, télécharge le zip, le recompresse (paquet JSON gzip), l'envoie, puis libère l'emplacement créé. Remplace le Log Grabber.
 // @author       ColinCamille
 // @match        *://talishar.net/*
@@ -46,7 +46,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '0.3.0';
+  const VERSION = '0.3.1';
   const BUNDLE_FORMAT = 'talishar-replay-bundle';
   const BUNDLE_VERSION = 1;
 
@@ -428,7 +428,7 @@
   }
   function mount() {
     box = document.createElement('div');
-    box.id = 'fab-replay-grabber-test';
+    box.id = 'fab-replay-grabber';
     box.style.cssText = 'position:fixed;right:8px;bottom:8px;z-index:2147483647;max-width:340px;font:12px/1.35 system-ui,sans-serif;'
       + 'background:rgba(20,22,28,.92);color:#e8eaef;border:1px solid #3a3f4b;border-radius:6px;padding:6px 8px;';
     box.innerHTML = '<div style="display:flex;gap:6px;align-items:center;cursor:pointer" class="hd"><b>🎞 Fab-replay Grabber v' + VERSION + '</b>'
@@ -447,7 +447,7 @@
     // Talishar met « visibility: hidden » (et bloque les clics) sur ce qui entoure son appli : on force l'affichage et les clics.
     for (const [k, v] of [['visibility', 'visible'], ['display', 'block'], ['opacity', '1'], ['pointer-events', 'auto']]) box.style.setProperty(k, v, 'important');
     const css = document.createElement('style');   // et sur tout le contenu du widget (sélecteur par id, prioritaire)
-    css.textContent = '#fab-replay-grabber-test, #fab-replay-grabber-test * { visibility: visible !important; opacity: 1 !important; pointer-events: auto !important; }';
+    css.textContent = '#fab-replay-grabber, #fab-replay-grabber * { visibility: visible !important; opacity: 1 !important; pointer-events: auto !important; }';
     document.head.appendChild(css);
     box.querySelector('.pz').onclick = () => { lsSet(LS_PAUSED, !lsGet(LS_PAUSED, false)); render(); };
     // Comme le Log Grabber : le widget va sous <html>, pas dans <body> (Talishar masque et rend
