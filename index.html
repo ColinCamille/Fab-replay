@@ -311,15 +311,15 @@
     if (entry) openGame(entry, true);
     else { history.replaceState(null, '', location.pathname + location.search); leaveReplay(); }
   });
-  // Replay officiel Talishar (grabber de replays) : si la partie ouverte est À MOI
-  // et qu'un replay y est rattaché, on le charge en arrière-plan et on l'attache au
-  // record (record.replay, non persisté) → la Table montre main et arsenal adverses
-  // réels. Jamais pour une partie d'ami. Échec silencieux (la vue reste comme avant).
+  // Replay officiel Talishar (grabber de replays) : si un replay est rattaché à la
+  // partie ouverte (la mienne, ou celle de l'ami regardé : la RLS l'autorise), on le
+  // charge en arrière-plan et on l'attache au record (record.replay, non persisté)
+  // → la Table montre main et arsenal adverses réels. Échec silencieux.
   async function attachReplay(entry) {
     const rec = entry && entry.record;
-    if (!rec || rec.replay || _friendCtx || !window.ReplayBundle || !window.Cloud || !window.Cloud.getUser || !window.Cloud.getUser()) return;
+    if (!rec || rec.replay || !window.ReplayBundle || !window.Cloud || !window.Cloud.getUser || !window.Cloud.getUser()) return;
     try {
-      const bundle = await window.Cloud.loadReplayBundle(entry.gameId);
+      const bundle = await window.Cloud.loadReplayBundle(entry.gameId, _friendCtx ? _friendCtx.id : null);
       if (!bundle) return;
       const att = window.ReplayBundle.forRecord(bundle);
       if (!att || !Object.keys(att.byTurn).length) return;
