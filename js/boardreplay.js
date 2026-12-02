@@ -1795,8 +1795,8 @@
       // On prend l'EMPREINTE RÉELLE du contenu (scrollWidth/Height) et pas juste
       // offsetWidth : sur mobile la table peut être plus large que son cadre
       // (sinon, en plein écran, l'arsenal de droite était rogné).
-      const natW = Math.max(wrap.offsetWidth, wrap.scrollWidth);
-      const natH = Math.max(wrap.offsetHeight, wrap.scrollHeight);
+      let natW = Math.max(wrap.offsetWidth, wrap.scrollWidth);
+      let natH = Math.max(wrap.offsetHeight, wrap.scrollHeight);
       if (!natW || !natH) return;
       // On VERROUILLE la largeur mesurée : sinon la marge droite négative (ci-
       // dessous, qui retire le fantôme de transform) ré-élargit un wrap en largeur
@@ -1810,22 +1810,48 @@
       // ex. 6px en plein écran) → le plateau remplit pile la zone sans déborder.
       const _cs = window.getComputedStyle(container);
       const availW = container.clientWidth - (parseFloat(_cs.paddingLeft) || 0) - (parseFloat(_cs.paddingRight) || 0);
-      // Hors plein écran (desktop ET mobile) : on remplit la LARGEUR, quitte à
-      // défiler un peu verticalement. Sur mobile, dépendre de la hauteur rendait
-      // le plateau étroit à l'ouverture (barre d'adresse visible → hauteur dispo
-      // réduite → mise à l'échelle sur la hauteur), puis pleine largeur après un
-      // scroll (barre repliée) — incohérent. La largeur ne dépend pas de la barre
-      // d'adresse → plateau pleine largeur dès l'ouverture, partout.
-      // On remplit la LARGEUR dans TOUS les cas (normal ET plein écran) : le
-      // comportement est identique dans les deux modes (le plateau ne « bouge »
-      // pas en basculant) et ne dépend JAMAIS de la hauteur → largeur stable dès
-      // l'ouverture (barre d'adresse mobile sans effet) et d'une étape à l'autre.
-      // SEUL le PLEIN ÉCRAN cale sur la hauteur (tout tient sans scroll, centré).
-      // En FENÊTRÉ (PC comme mobile), on remplit la LARGEUR — cartes plus grandes,
-      // quitte à défiler un peu verticalement (choix retenu : lisibilité > absence
-      // de scroll ; le plein écran reste la vue « tout à l'écran »).
-      const fitHeight = fs;
-      const scale = fitHeight ? Math.min(availW / natW, availH / natH, 1) : Math.min(availW / natW, 1);
+      const wide = !!(window.matchMedia && window.matchMedia('(min-width: 900px)').matches);
+      let scale;
+      if (wide) {
+        // PC (fenêtré ET plein écran) : le plateau est FLUIDE en largeur mais de
+        // hauteur fixe (rangées de tuiles de 56px) → sur un grand écran il
+        // s'étalait en largeur avec des cartes minuscules. On le ZOOME pour qu'il
+        // remplisse la HAUTEUR de l'écran : disposé sur une largeur réduite
+        // d'autant (availW / k), puis mis à l'échelle ×k → pleine largeur, cartes,
+        // textes et chaîne agrandis ensemble. Hauteur visée : l'écran entier (en
+        // fenêtré, l'en-tête défile et le plateau occupe alors tout l'écran).
+        // Fenêtré : jamais plus petit qu'avant (k ≥ 1). Bornes : ZOOM_MAX, et la
+        // largeur incompressible du contenu (re-mesurée après re-disposition).
+        // Le tapis se comprime en largeur (colonne minmax(0,1fr)) au lieu de
+        // déborder de son cadre : sous ~960px de mise en page, ses zones se
+        // chevauchent sans que la largeur mesurée le montre → plancher + contrôle
+        // des débordements (seulement s'il n'y en avait pas en pleine largeur).
+        const ZOOM_MAX = 2.2, MIN_LAYOUT_W = 960;
+        const fullH = window.innerHeight - 12;
+        const lo = fs ? 0 : 1;
+        const ovf = () => [...wrap.querySelectorAll('.br-mat, .br-field, .br-lane')].some(e => e.scrollWidth > e.clientWidth + 2);
+        const ovf0 = ovf();
+        let k = Math.max(lo, Math.min(fullH / natH, ZOOM_MAX, availW / MIN_LAYOUT_W));
+        for (let pass = 0; pass < 8; pass++) {
+          wrap.style.width = Math.floor(availW / k) + 'px';
+          natW = Math.max(wrap.offsetWidth, wrap.scrollWidth);
+          natH = Math.max(wrap.offsetHeight, wrap.scrollHeight);
+          const kFit = Math.min(availW / natW, fullH / natH);   // ce qui tient VRAIMENT une fois re-disposé
+          let next = Math.min(k, fs ? kFit : Math.max(Math.min(1, availW / natW), kFit));
+          if (k > 1 && !ovf0 && ovf()) next = Math.min(next, Math.max(1, k * 0.92));
+          if (next >= k - 0.005) break;
+          k = next;
+        }
+        wrap.style.width = natW + 'px';
+        scale = k;
+      } else {
+        // Mobile (fenêtré) : on remplit la LARGEUR, quitte à défiler un peu
+        // verticalement — dépendre de la hauteur rendait le plateau étroit à
+        // l'ouverture (barre d'adresse visible), puis pleine largeur après un
+        // scroll. SEUL le plein écran cale aussi sur la hauteur (tout tient,
+        // centré).
+        scale = fs ? Math.min(availW / natW, availH / natH, 1) : Math.min(availW / natW, 1);
+      }
       const sw = natW * scale, sh = natH * scale;
       const dx = Math.max(0, (availW - sw) / 2);
       // Plein écran : on centre aussi VERTICALEMENT (on exploite l'espace en bas).
