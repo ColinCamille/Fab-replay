@@ -104,26 +104,15 @@
         const tile = art.closest('.br-gcard,.br-zcard,.br-pcard,.br-tok');
         if (tile) tile.classList.add('br-imgok');
       };
-      // Image EXACTE par identifiant (cartes d'un replay officiel) : prioritaire ;
-      // si elle ne charge pas, résolution habituelle par nom.
+      // Candidats testés dans l'ordre (chacun doit CHARGER avant d'être posé,
+      // sinon tuile noire au nom masqué) : image exacte par identifiant (replay
+      // officiel) → goagain par nom/couleur → CDN Talishar par l'identifiant du
+      // log. Rien ne charge → la tuile garde son nom.
       const direct = art.getAttribute('data-img');
-      if (direct && typeof Image !== 'undefined') {
-        const im0 = new Image();
-        im0.onload = () => apply(direct);
-        im0.onerror = () => { resolveImg(name, art.hasAttribute('data-hero'), pv).then(u => { if (u) apply(u); }); };
-        im0.src = direct;
-        return;
-      }
-      resolveImg(name, art.hasAttribute('data-hero'), pv).then(u => {
-        if (u) { apply(u); return; }
-        const id = pickCardId(CUR_IDS, name, pv);
-        if (!id || typeof Image === 'undefined') return;
-        // Préchargement : si le CDN n'a pas l'image, on garde la tuile texte
-        // (une tuile vide serait pire que le nom).
-        const url = TALISHAR_IMG + id + '.webp', im = new Image();
-        im.onload = () => apply(url);
-        im.src = url;
-      });
+      const id = pickCardId(CUR_IDS, name, pv);
+      const cands = [direct, () => resolveImg(name, art.hasAttribute('data-hero'), pv), id ? TALISHAR_IMG + id + '.webp' : null];
+      const pick = CI.firstLoadingImage ? CI.firstLoadingImage(cands) : Promise.resolve(null);
+      pick.then(u => { if (u) apply(u); }).catch(() => {});
     });
   }
 
@@ -1936,6 +1925,6 @@
     relayout();
   }
 
-  root.BoardReplay = { mount, buildTimeline, pickCardId };
+  root.BoardReplay = { mount, buildTimeline, pickCardId, collectCardIds };
   if (typeof module === 'object' && module.exports) module.exports = root.BoardReplay;
 })(typeof self !== 'undefined' ? self : this);

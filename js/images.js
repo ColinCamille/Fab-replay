@@ -20,14 +20,17 @@
 
   const cardMetaCache = (function () {
     let c = {};
-    try { c = JSON.parse(localStorage.getItem('fabCardMetaCacheV2') || '{}') || {}; }
+    // V3 : la V2 contenait des images d'une AUTRE carte (ancien « dernier recours »)
+    // et des métas vides mémorisées pendant une panne de goagain → repart de zéro.
+    try { localStorage.removeItem('fabCardMetaCacheV2'); } catch (e) {}
+    try { c = JSON.parse(localStorage.getItem('fabCardMetaCacheV3') || '{}') || {}; }
     catch (e) { return {}; }
     // Purge des entrées mémorisées avec une URL morte → nouvelle résolution.
     for (const k of Object.keys(c)) { if (c[k] && c[k].image && !isLiveUrl(c[k].image)) delete c[k]; }
     return c;
   })();
   function saveMetaCache() {
-    try { localStorage.setItem('fabCardMetaCacheV2', JSON.stringify(cardMetaCache)); } catch (e) {}
+    try { localStorage.setItem('fabCardMetaCacheV3', JSON.stringify(cardMetaCache)); } catch (e) {}
   }
 
   function findImageUrl(obj, depth) {
@@ -132,13 +135,16 @@
     if (cardMetaCache[cacheKey]) return cardMetaCache[cacheKey];
     const strip = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');   // ignore ponctuation/espaces/casse
     const target = strip(name);
+    // Panne réseau / HTTP : on le note → résultat NON mis en cache (sinon une
+    // panne passagère de goagain laisserait la carte sans image pour toujours).
+    let netError = false;
     const query = async q => {
       try {
         const res = await fetch('https://api.goagain.dev/v1/cards?name=' + encodeURIComponent(q) + '&limit=30');
-        if (!res.ok) return [];
+        if (!res.ok) { netError = true; return []; }
         const json = await res.json();
         return json.data || json.cards || json.results || [];
-      } catch (e) { return []; }
+      } catch (e) { netError = true; return []; }
     };
     // Correspondance EXACTE (ponctuation ignorée). Si un pitch est demandé et
     // qu'une impression de ce pitch existe, on la privilégie ; sinon on retombe
@@ -175,20 +181,17 @@
         if (base && strip(base) !== target) variants.push(base);
         for (const v of variants) { best = exact(await query(v)); if (best) break; }
       }
-      // Dernier recours seulement si aucune correspondance exacte : 1re carte avec image.
-      if (!best) best = firstList.find(c => findImageUrl(c)) || firstList[0] || null;
+      // Pas de correspondance exacte → PAS d'image (jamais « la 1re carte venue » :
+      // Olé! s'affichait comme Azalea, T-Bone comme Cast Bones). L'appelant se
+      // replie sur le CDN Talishar ou sur le nom.
       const image = best ? findImageUrl(best) : null;
       const typeInfo = best ? findCardTypeInfo(best) : { isEquipment: false, label: null };
       const meta = { image: image || null, isEquipment: typeInfo.isEquipment, typeLabel: typeInfo.label };
-      cardMetaCache[cacheKey] = meta;
-      saveMetaCache();
+      if (best || !netError) { cardMetaCache[cacheKey] = meta; saveMetaCache(); }
       return meta;
     } catch (e) {
       console.warn('[images] métadonnées introuvables pour', name, e);
-      const meta = { image: null, isEquipment: false, typeLabel: null };
-      cardMetaCache[cacheKey] = meta;
-      saveMetaCache();
-      return meta;
+      return { image: null, isEquipment: false, typeLabel: null };   // pas de cache : on réessaiera
     }
   }
   async function resolveCardImage(name, pitch) { return (await resolveCardMeta(name, pitch)).image; }
@@ -222,6 +225,29 @@
       setTimeout(() => end(false), ms || 8000);
       img.src = url;
     });
+  }
+  // Résultat du test de chargement, par URL (une carte affichée 30 fois = 1 test).
+  const probeMemo = {};
+  function probeOnce(url) {
+    if (!probeMemo[url]) probeMemo[url] = probeImage(url).then(ok => { if (!ok) delete probeMemo[url]; return ok; });
+    return probeMemo[url];
+  }
+  // 1re image qui charge VRAIMENT parmi des candidats, dans l'ordre. Un candidat
+  // est une URL, une promesse d'URL ou une fonction (évaluée seulement si les
+  // précédents ont échoué → pas de requête goagain quand l'image exacte charge).
+  // Aucun ne charge → null (l'appelant garde le NOM : jamais de tuile noire).
+  async function firstLoadingImage(cands) {
+    for (let c of cands || []) {
+      try { if (typeof c === 'function') c = c(); c = await c; } catch (e) { c = null; }
+      if (c && isLiveUrl(c) && await probeOnce(c)) return c;
+    }
+    return null;
+  }
+  // Image d'une carte : goagain par nom + couleur, puis CDN Talishar par
+  // l'identifiant exact tiré du log (`cardId`, coloré) — chacune testée.
+  function resolveCardImageChecked(name, pitch, cardId) {
+    const tal = cardId ? TALISHAR_IMG + cardId + '.webp' : null;
+    return firstLoadingImage([() => resolveCardImage(name, pitch), tal]);
   }
   // Toutes les URL vivantes d'une carte goagain (impressions), dans l'ordre.
   function allImageUrls(obj, out, depth) {
@@ -435,5 +461,5 @@
     return color;
   }
 
-  root.CardImages = { resolveCardMeta, resolveCardImage, resolveHeroCardImage, talisharHeroId, isLiveUrl, findImageUrl, findMarvelImageUrl, findFullArtImageUrl, findCardTypeInfo, resolveHeroColor, heroColorSync, lookupHeroColor, fallbackColor };
+  root.CardImages = { resolveCardMeta, resolveCardImage, resolveCardImageChecked, firstLoadingImage, TALISHAR_IMG, resolveHeroCardImage, talisharHeroId, isLiveUrl, findImageUrl, findMarvelImageUrl, findFullArtImageUrl, findCardTypeInfo, resolveHeroColor, heroColorSync, lookupHeroColor, fallbackColor };
 })(typeof self !== 'undefined' ? self : this);

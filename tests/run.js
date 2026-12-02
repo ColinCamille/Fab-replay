@@ -3382,6 +3382,57 @@ async function heroImageTests() {
   global.self = saved.self; global.fetch = saved.fetch; global.localStorage = saved.ls;
 }
 
+// ---------- Images de cartes : jamais une autre carte, panne non mémorisée, repli Talishar ----------
+async function cardImageTests() {
+  const saved = { self: global.self, fetch: global.fetch, ls: global.localStorage, Image: global.Image };
+  const ctx = {};
+  global.self = ctx;
+  global.localStorage = { _s: {}, getItem(k) { return this._s[k] || null; }, setItem(k, v) { this._s[k] = v; }, removeItem(k) { delete this._s[k]; } };
+  delete require.cache[require.resolve('../js/images.js')];
+  require('../js/images.js');
+  const CI = ctx.CardImages;
+  const img = id => 'https://storage.googleapis.com/fabmaster/cardfaces/' + id + '.png';
+  const azalea = { name: 'Azalea, Ace in the Hole', printings: [{ image_url: img('AZ') }] };
+  // 5) Pas de « dernier recours » : Olé! sans correspondance exacte → pas d'image (pas Azalea).
+  global.fetch = async () => ({ ok: true, json: async () => ({ data: [azalea] }) });
+  eq((await CI.resolveCardMeta('Olé!')).image, null, 'images : sans correspondance exacte, aucune image (pas une autre carte)');
+  // 6) Panne réseau : pas mémorisée → la carte est retrouvée quand goagain revient.
+  const chokeslam = [1, 2, 3].map(p => ({ name: 'Chokeslam', pitch: String(p), printings: [{ image_url: img('CHOKE' + p) }] }));
+  global.fetch = async () => { throw new Error('réseau'); };
+  eq((await CI.resolveCardMeta('Chokeslam', 3)).image, null, 'images : goagain injoignable → pas d\'image');
+  global.fetch = async () => ({ ok: true, json: async () => ({ data: chokeslam }) });
+  eq((await CI.resolveCardMeta('Chokeslam', 3)).image, img('CHOKE3'), 'images : panne goagain non mémorisée');
+  global.fetch = async () => ({ ok: false, json: async () => ({}) });
+  eq((await CI.resolveCardMeta('Creep')).image, null, 'images : HTTP en erreur → pas d\'image');
+  global.fetch = async () => ({ ok: true, json: async () => ({ data: [{ name: 'Creep', printings: [{ image_url: img('CREEP') }] }] }) });
+  eq((await CI.resolveCardMeta('Creep')).image, img('CREEP'), 'images : erreur HTTP non mémorisée');
+  // 2) Première image qui CHARGE : une URL morte est sautée, rien ne charge → null (le nom reste).
+  const broken = new Set();
+  global.Image = class { set src(u) { setTimeout(() => (broken.has(u) ? this.onerror() : (this.naturalWidth = 10, this.onload())), 0); } };
+  broken.add('https://x.test/a.webp');
+  eq(await CI.firstLoadingImage(['https://x.test/a.webp', () => Promise.resolve('https://x.test/b.webp')]), 'https://x.test/b.webp', 'images : URL qui ne charge pas sautée');
+  broken.add('https://x.test/c.webp');
+  eq(await CI.firstLoadingImage(['https://x.test/c.webp', null]), null, 'images : rien ne charge → null (tuile texte)');
+  // 3) Déroulé : goagain sans la carte → CDN Talishar par l'identifiant exact du log, à la bonne couleur.
+  global.fetch = async () => ({ ok: true, json: async () => ({ data: [] }) });
+  delete require.cache[require.resolve('../js/replay.js')];
+  const RP = require('../js/replay.js');
+  const game = { rawChatLog: [
+    "<span onmouseover=\"ShowDetail(event,'./x/meet_madness_red.webp')\">Meet Madness</span>",
+    "<span onmouseover=\"ShowDetail(event,'./x/meet_madness_blue.webp')\">Meet Madness</span>",
+    "<span onmouseover=\"ShowDetail(event,'./x/lobotomy.webp')\">Lobotomy</span>"], turns: [] };
+  RP._setImageContext(CI, BR, game);
+  eq(await RP._cardImage('Meet Madness', 3), CI.TALISHAR_IMG + 'meet_madness_blue.webp', 'déroulé : repli CDN Talishar, impression de la bonne couleur');
+  eq(await RP._cardImage('Lobotomy'), CI.TALISHAR_IMG + 'lobotomy.webp', 'déroulé : repli CDN Talishar (mono-impression)');
+  eq(await RP._cardImage('Meet Madness'), null, 'déroulé : couleur inconnue et id ambigu → pas d\'image');
+  // 4) La couleur est transmise jusqu'à goagain (Chokeslam bleu ≠ rouge).
+  global.fetch = async () => ({ ok: true, json: async () => ({ data: chokeslam }) });
+  eq(await RP._cardImage('Chokeslam', 3), img('CHOKE3'), 'déroulé : couleur transmise (Chokeslam bleu)');
+  const tc = RP.extractTurnCards({ player: 'A', events: [{ type: 'blocked', player: 'A', cards: ['Chokeslam'], pitches: [3] }, { type: 'played', player: 'A', card: 'Creep', pitch: 1 }] });
+  eq(tc.A.map(c => c.pitch).join(','), '3,1', 'déroulé : cartes vues avec leur couleur');
+  global.self = saved.self; global.fetch = saved.fetch; global.localStorage = saved.ls; global.Image = saved.Image;
+}
+
 // ---------- Compte : réconciliation sans perte + index paginé ----------
 async function cloudSyncTests() {
   const ctx = {};
@@ -3415,6 +3466,7 @@ async function cloudSyncTests() {
 // ---------- Bilan ----------
 replayGrabberTests().catch(e => { failed++; console.error('  ✗ replay grabber : ' + e.stack); })
   .then(() => heroImageTests()).catch(e => { failed++; console.error('  ✗ images héros : ' + e.stack); })
+  .then(() => cardImageTests()).catch(e => { failed++; console.error('  ✗ images cartes : ' + e.stack); })
   .then(() => cloudSyncTests()).catch(e => { failed++; console.error('  ✗ compte : ' + e.stack); }).then(() => {
   console.log('\n' + passed + ' assertions OK, ' + failed + ' échec(s).');
   process.exit(failed ? 1 : 0);

@@ -16,8 +16,17 @@
 (function (root) {
   'use strict';
 
-  const resolveCardImage = (n) => root.CardImages.resolveCardImage(n);
-  const resolveCardMeta = (n) => root.CardImages.resolveCardMeta(n);
+  // Image d'une carte (nom + COULEUR) : goagain puis CDN Talishar par
+  // l'identifiant exact tiré du log (comme la Table), chaque URL testée avant
+  // affichage. Rien ne charge → null : la tuile garde le nom.
+  let CUR_IDS = {};   // nom normalisé → identifiants Talishar vus dans la partie
+  const pickId = (n, p) => (root.BoardReplay && root.BoardReplay.pickCardId) ? root.BoardReplay.pickCardId(CUR_IDS, n, p) : null;
+  const resolveCardImage = (n, p) => {
+    const CI = root.CardImages;
+    p = (p === 1 || p === 2 || p === 3) ? p : undefined;
+    return CI.resolveCardImageChecked ? CI.resolveCardImageChecked(n, p, pickId(n, p)) : CI.resolveCardImage(n, p);
+  };
+  const resolveCardMeta = (n, p) => root.CardImages.resolveCardMeta(n, (p === 1 || p === 2 || p === 3) ? p : undefined);
   // Portrait de héros : full-art Marvel si dispo (cohérent avec le carrousel du dashboard).
   const resolveHeroImage = (n) => (root.CardImages.resolveHeroCardImage || root.CardImages.resolveCardImage)(n);
   // Couleur « moi » = accent du héros joué (posé sur :root par le dashboard),
@@ -119,6 +128,7 @@
       myName = GAME.playersList[0];
       oppName = GAME.playersList.find(p => p !== myName) || null;
     }
+    try { CUR_IDS = (root.BoardReplay && root.BoardReplay.collectCardIds) ? root.BoardReplay.collectCardIds(GAME) : {}; } catch (e) { CUR_IDS = {}; }
     myEquipNamesNorm = new Set(
       Object.values((GAME.players.me && GAME.players.me.equipment) || {}).map(e => e && e.name).filter(Boolean).map(root.TalisharParser.normName)
     );
@@ -461,12 +471,12 @@
     let lastKnownPlayer = turn.player;
     turn.events.forEach(e => {
       if (e.player) lastKnownPlayer = e.player;
-      if (e.type === 'played') ensure(e.player).push({ card: e.card, action: 'play' });
-      else if (e.type === 'pitched') ensure(e.player).push({ card: e.card, action: 'pitch' });
-      else if (e.type === 'activated') ensure(e.player).push({ card: e.card, action: 'play' });
-      else if (e.type === 'blocked') e.cards.forEach(c => ensure(e.player).push({ card: c, action: 'block' }));
-      else if (e.type === 'revealed') ensure(e.player).push({ card: e.card, action: 'reveal' });
-      else if (e.type === 'discarded') ensure(lastKnownPlayer).push({ card: e.card, action: 'discard' });
+      if (e.type === 'played') ensure(e.player).push({ card: e.card, action: 'play', pitch: e.pitch });
+      else if (e.type === 'pitched') ensure(e.player).push({ card: e.card, action: 'pitch', pitch: e.pitch });
+      else if (e.type === 'activated') ensure(e.player).push({ card: e.card, action: 'play', pitch: e.pitch });
+      else if (e.type === 'blocked') e.cards.forEach((c, ci) => ensure(e.player).push({ card: c, action: 'block', pitch: e.pitches && e.pitches[ci] }));
+      else if (e.type === 'revealed') ensure(e.player).push({ card: e.card, action: 'reveal', pitch: e.pitch });
+      else if (e.type === 'discarded') ensure(lastKnownPlayer).push({ card: e.card, action: 'discard', pitch: e.pitch });
     });
     return byPlayer;
   }
@@ -513,17 +523,20 @@
     return chip;
   }
 
-  function makeCardChip(card, action, small) {
+  function makeCardChip(card, action, small, pitch) {
     const chip = document.createElement('div');
     chip.className = 'card-chip';
+    chip.title = card;   // infobulle : le nom, même en petit format
     const meta = ACTION_META[action] || ACTION_META.play;
+    // Le nom reste DANS la tuile tant qu'aucune image n'a chargé (petit format
+    // compris) : jamais de tuile vide.
     chip.innerHTML = `
-      <div class="art shimmer">${small ? '' : card}</div>
+      <div class="art shimmer">${escapeHtml(card)}</div>
       <span class="tag ${meta.cls}">${meta.icon}</span>
-      ${small ? '' : `<div class="cname">${card}</div>`}
+      ${small ? '' : `<div class="cname">${escapeHtml(card)}</div>`}
     `;
     const artEl = chip.querySelector('.art');
-    resolveCardImage(card).then(url => { artEl.classList.remove('shimmer'); if (url) artEl.innerHTML = `<img src="${url}" alt="${card}" loading="lazy">`; });
+    resolveCardImage(card, pitch).then(url => { artEl.classList.remove('shimmer'); if (url) artEl.innerHTML = `<img src="${escapeHtml(url)}" alt="${escapeHtml(card)}" loading="lazy">`; });
     return chip;
   }
 
@@ -973,8 +986,8 @@
     for (let ti = 0; ti <= currentTurnIndex; ti++) {
       const byPlayer = extractTurnCards(GAME.turns[ti]);
       [myName, oppName].forEach(player => {
-        (byPlayer[player] || []).forEach(({ card, action }) => {
-          if (!seen[player].has(card)) { seen[player].add(card); cumulative[player].push({ card, action }); }
+        (byPlayer[player] || []).forEach(({ card, action, pitch }) => {
+          if (!seen[player].has(card)) { seen[player].add(card); cumulative[player].push({ card, action, pitch }); }
         });
       });
     }
@@ -982,7 +995,9 @@
     body.innerHTML = '<div class="board-empty">Identification des équipements…</div>';
     const metaFor = {};
     const allCards = [...cumulative[myName], ...cumulative[oppName]].map(c => c.card);
-    await Promise.all(allCards.map(async c => { metaFor[c] = await resolveCardMeta(c); }));
+    const allPitch = {};
+    [...cumulative[myName], ...cumulative[oppName]].forEach(c => { if (!(c.card in allPitch)) allPitch[c.card] = c.pitch; });
+    await Promise.all(allCards.map(async c => { metaFor[c] = await resolveCardMeta(c, allPitch[c]); }));
     if (requestToken !== renderKnownCards._token) return;
 
     body.innerHTML = '';
@@ -998,7 +1013,7 @@
       otherBlock.innerHTML = `<div class="who" style="color:${color}">${player}${side === 'me' ? ' (toi)' : ''} — cartes vues (${other.length})</div>`;
       const otherGrid = document.createElement('div'); otherGrid.className = 'known-grid';
       if (!other.length) otherGrid.innerHTML = '<div class="board-empty">Aucune carte vue pour l\'instant</div>';
-      else other.forEach(({ card, action }) => otherGrid.appendChild(makeCardChip(card, action, true)));
+      else other.forEach(({ card, action, pitch }) => otherGrid.appendChild(makeCardChip(card, action, true, pitch)));
       otherBlock.appendChild(otherGrid);
       body.appendChild(otherBlock);
     });
@@ -1420,6 +1435,10 @@
     module.exports = {
       Replay: root.Replay,
       reconcileCertain,
+      extractTurnCards,
+      // Images (tests) : modules injectés + table d'identifiants de la partie.
+      _cardImage: resolveCardImage,
+      _setImageContext: (ci, br, game) => { root.CardImages = ci; root.BoardReplay = br; CUR_IDS = game ? br.collectCardIds(game) : {}; },
       _setTestContext: (parser, name, equip) => {
         if (parser) root.TalisharParser = parser;
         myName = name;
