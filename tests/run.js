@@ -1799,7 +1799,7 @@ console.log('Undo —');
   // Wail) reste en double et apparaît en faux « renfort » (game 1925934, Vynnset T2).
   eq(Parser.classifyLine('Vynnset requests to undo the last action').type, 'undo', 'undo consenti: « requests to undo » → undo');
   eq(Parser.classifyLine('Vynnset requests to undo the last action').full, true, 'undo consenti: drapeau full');
-  eq(Parser.classifyLine('Oscilio allowed undoing the last action').type, 'info', 'undo consenti: « allowed undoing » → info (no-op)');
+  eq(Parser.classifyLine('Oscilio allowed undoing the last action').type, 'undoAllowed', 'undo consenti: « allowed undoing » → accord (rend la demande effective)');
   const consentRaw = '=== Talishar game 79 — test ===\n\n' +
     "Vynnset's turn 1 has begun.\n" +
     'Vynnset played Deathly Wail\n' +
@@ -3476,6 +3476,87 @@ async function cloudSyncTests() {
   eq(D.trendVerdict(tr(80, 80, 80, 80, 80, 70, 60, 50, 40, 30)), 'down', 'tendance : en baisse');
   eq(D.trendVerdict(tr(50, 50, 50, 50, 50, 50, 50, 50, 50, 52)), 'flat', 'tendance : stable');
 }
+
+// ---------- Lot 2 de l'audit (02/12/2026) : données de partie ----------
+console.log('Audit lot 2 (parseur) —');
+(function () {
+  // Pertes de vie (≠ dégâts) : deux formes Talishar.
+  const ll = Parser.classifyLine('Jarl Vetreidi loses 1 life.');
+  eq(ll.type + '|' + ll.player + '|' + ll.amount, 'lifeLost|Jarl Vetreidi|1', 'perte de vie : « loses N life. »');
+  const bd = Parser.classifyLine('🩸Viserai The Forsaken lost 2 life due to Blood Debt');
+  eq(bd.type + '|' + bd.player + '|' + bd.amount + '|' + bd.source, 'lifeLost|Viserai The Forsaken|2|Blood Debt', 'perte de vie : Blood Debt');
+  eq(Parser.classifyLine('Levia, Shadowborn Abomination banished a card with 6+ power, and won\'t lose life from Blood Debt this turn.').type !== 'lifeLost', true, 'perte de vie : « won\'t lose life » n\'en est pas une');
+  const lifeRaw = [
+    '=== Talishar game 90 — test ===', '',
+    "Me's turn 1 has begun.", 'Me played Kiss of Death', 'Opp took 3 damage', 'Opp loses 1 life.',
+    "Opp's turn 1 has begun.", 'Opp passed', 'Opp lost 2 life due to Blood Debt',
+    "Me's turn 2 has begun.", 'Me played Kiss of Death', 'Opp took 30 damage', 'Opp loses 1 life.',
+    '', '=== META ===', 'me: Me', 'opp: Opp'
+  ].join('\n');
+  const lr = Parser.parse(lifeRaw);
+  eq(lr.lifeSeries.opp.join(','), '40,40,36,34', 'perte de vie : comptée dans la série de PV');
+  eq(lr.life.Opp, 3, 'PV finaux : début du dernier tour + ses deltas (pas 34)');
+  eq(lr.stats.damageDealt, 33, 'perte de vie : hors stats de dégâts');
+
+  // « X is revealed » (sans joueur) et forme plurielle.
+  const rv = Parser.classifyLine('👁️‍🗨️Lightning Press is revealed');
+  eq(rv.type + '|' + rv.card + '|' + rv.player, 'revealed|Lightning Press|null', 'révélation sans joueur');
+  eq(Parser.classifyLine('👁️‍🗨️Swift Shot, Cloud Cover, Take Cover are revealed').cards.join('|'), 'Swift Shot|Cloud Cover|Take Cover', 'révélation plurielle');
+
+  // Noms contenant « and » dans un blocage.
+  eq(Parser.classifyLine('Opp blocked with Command and Conquer and Valiant Dynamo').cards.join('|'), 'Command and Conquer|Valiant Dynamo', 'blocage : Command and Conquer non coupé');
+  eq(Parser.classifyLine('Opp blocked with Sink Below, Fate Foreseen and Crown of Providence').cards.join('|'), 'Sink Below|Fate Foreseen|Crown of Providence', 'blocage : liste ordinaire');
+
+  // Forfait pour inactivité = pas une mort.
+  const ffRaw = [
+    '=== Talishar game 91 — test ===', '', "Me's turn 1 has begun.", 'Me played Snatch',
+    'Me (Ehecalt) won! 🎉', '🚩 The opponent forfeited due to inactivity.', '', '=== META ===', 'me: Me', 'opp: Opp'
+  ].join('\n');
+  const ff = Parser.parse(ffRaw);
+  eq(!!(ff.result && ff.result.byForfeit && ff.result.byConcession), true, 'forfait pour inactivité : fin sans mort');
+
+  // Forme transformée dans le META → héros de départ.
+  const vsRaw = '=== Talishar game 92 — test ===\n\nMe\'s turn 1 has begun.\nMe passed\n\n=== META ===\nme: Me\nopp: Opp\nmy_hero: Riptide, Lurker of the Deep (riptide_lurker_of_the_deep)\nopp_hero: Viserai Usurper (viserai_usurper)\n';
+  const vs = Parser.parse(vsRaw);
+  eq(vs.players.opp.hero + '|' + vs.players.opp.heroId, 'Viserai, the Forsaken|viserai_the_forsaken', 'forme transformée → héros de départ');
+
+  // Partie abandonnée pendant l'ouverture : pas exclue par le contrôle de santé.
+  const es = JSON.stringify({ myPlayerID: 1, byPlayer: { 1: { gameId: '93', turns: 0, result: 1, winner: 1, yourHero: 'a', opponentHero: 'b', cardResults: [], turnResults: {} } } });
+  const abRaw = [
+    '=== Talishar game 93 — test ===', '', 'Opp conceded the game.', 'Me (Ehecalt) won! 🎉', '',
+    '=== META ===', 'me: Me', 'opp: Opp', '', '=== END GAME STATS (Talishar, JSON) ===', es, ''
+  ].join('\n');
+  eq(Parser.parse(abRaw).health.ok, true, 'santé : abandon pendant l\'ouverture = vraie partie');
+
+  // Undo consenti : sans accord, rien n'est annulé ; avec accord, la DERNIÈRE action (ici un blocage).
+  const unRaw = [
+    '=== Talishar game 94 — test ===', '',
+    "Opp's turn 1 has begun.", 'Opp played Snatch', 'Me blocked with Sink Below',
+    'Me requests to undo the last action',                 // refusée (aucun accord)
+    'Me requests to undo the last action', 'Opp allowed undoing the last action',
+    'Me blocked with Fate Foreseen',
+    '', '=== META ===', 'me: Me', 'opp: Opp'
+  ].join('\n');
+  const un = Parser.parse(unRaw).turns.find(t => t.turnNumber === 1).events;
+  eq(un.filter(e => e.type === 'played').length, 1, 'undo consenti : le jeu antérieur reste');
+  eq(un.filter(e => e.type === 'blocked').map(e => e.cards[0]).join('|'), 'Fate Foreseen', 'undo consenti : le blocage annulé est retiré');
+  // (une autre annulation, plus loin, porte un accord : le format consenti est bien celui-ci)
+  const declRaw = unRaw.replace('Opp allowed undoing the last action\n', '').replace('\n\n=== META', "\nOpp's turn 2 has begun.\nOpp played Snatch\nOpp requests to undo the last action\nMe allowed undoing the last action\n\n=== META");
+  eq(Parser.parse(declRaw).turns.find(t => t.turnNumber === 1).events.filter(e => e.type === 'blocked').length, 2, 'undo refusé : rien n\'est retiré');
+
+  // Lien de chaîne d'une attaque annulée puis rejouée : retiré (pas de décalage).
+  const chRaw = [
+    '=== Talishar game 95 — test ===', '',
+    "Me's turn 1 has begun.", 'Me played Snatch', 'Opp took 4 damage', 'Combat resolved with a hit for 4 damage',
+    'Me undid their last action', 'Me played Snatch', 'Me played Bolt of Courage',
+    '', '=== COMBAT CHAIN ===',
+    '{"turn":"Me#1","card":"Snatch","power":4,"defense":0,"kw":[]}',
+    '{"turn":"Me#1","card":"Snatch","power":4,"defense":0,"kw":[]}',
+    '{"turn":"Me#1","card":"Bolt of Courage","power":5,"defense":0,"kw":[]}',
+    '', '=== META ===', 'me: Me', 'opp: Opp'
+  ].join('\n');
+  eq(Parser.parse(chRaw).turns.find(t => t.turnNumber === 1).chain.map(c => c.card).join('|'), 'Snatch|Bolt of Courage', 'undo : lien de chaîne en trop retiré');
+})();
 
 // ---------- Bilan ----------
 replayGrabberTests().catch(e => { failed++; console.error('  ✗ replay grabber : ' + e.stack); })

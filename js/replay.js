@@ -182,8 +182,8 @@
       verdict = GAME.result.draw
         ? '<span class="verdict draw">Nul</span>'
         : GAME.result.iWon
-        ? '<span class="verdict win">Victoire' + (GAME.result.byConcession ? '·abandon' : '') + '</span>'
-        : '<span class="verdict loss">Défaite' + (GAME.result.byConcession ? '·abandon' : '') + '</span>';
+        ? '<span class="verdict win">Victoire' + (GAME.result.byForfeit ? '·inactivité' : GAME.result.byConcession ? '·abandon' : '') + '</span>'
+        : '<span class="verdict loss">Défaite' + (GAME.result.byForfeit ? '·inactivité' : GAME.result.byConcession ? '·abandon' : '') + '</span>';
     }
 
     const chips = [];
@@ -424,7 +424,7 @@
     });
   }
 
-  const PRIMARY_TYPES = new Set(['played', 'pitched', 'activated', 'blocked', 'discarded', 'damageTaken', 'lifeGained', 'targeted', 'revealed', 'modeSelected', 'goAgain', 'undo', 'conceded', 'gameWon', 'combatResult']);
+  const PRIMARY_TYPES = new Set(['played', 'pitched', 'activated', 'blocked', 'discarded', 'damageTaken', 'lifeLost', 'forfeited', 'lifeGained', 'targeted', 'revealed', 'modeSelected', 'goAgain', 'undo', 'conceded', 'gameWon', 'combatResult']);
 
   // Chaque événement → { icon, cards[], text, secondary }. L'icône remplace
   // l'ancien badge texte, et `cards` porte TOUTES les cartes (un blocage à
@@ -441,7 +441,9 @@
       case 'lifeGained': return { icon: '❤️', text: `<b>${e.player}</b> +${e.amount} pv` };
       case 'combatResult': return e.hit ? { icon: '💥', text: `Touché pour <b>${e.amount}</b>` } : { icon: '🛡️', text: `Aucun dégât` };
       case 'targeted': return { icon: '🎯', text: `Cible : ${e.target}`, secondary: true };
-      case 'revealed': return { icon: '👁️', cards: [e.card], text: `<b>${e.player}</b> révèle` };
+      case 'revealed': return { icon: '👁️', cards: e.cards || [e.card], text: e.player ? `<b>${e.player}</b> révèle` : `Carte${(e.cards || []).length > 1 ? 's' : ''} révélée${(e.cards || []).length > 1 ? 's' : ''}` };
+      case 'lifeLost': return { icon: '🩸', text: `<b>${e.player}</b> perd <b>${e.amount}</b> PV${e.source ? ' (' + e.source + ')' : ''}` };
+      case 'forfeited': return { icon: '🚩', text: `Forfait pour inactivité` };
       case 'modeSelected': return { icon: '🔀', text: `Mode de ${e.card} : ${e.mode}` };
       case 'goAgain': return { icon: '🔁', text: `${e.card} — rejoue` };
       case 'undo': return { icon: '↩️', text: `<b>${e.player}</b> annule` };
@@ -475,7 +477,7 @@
       else if (e.type === 'pitched') ensure(e.player).push({ card: e.card, action: 'pitch', pitch: e.pitch });
       else if (e.type === 'activated') ensure(e.player).push({ card: e.card, action: 'play', pitch: e.pitch });
       else if (e.type === 'blocked') e.cards.forEach((c, ci) => ensure(e.player).push({ card: c, action: 'block', pitch: e.pitches && e.pitches[ci] }));
-      else if (e.type === 'revealed') ensure(e.player).push({ card: e.card, action: 'reveal', pitch: e.pitch });
+      else if (e.type === 'revealed' && e.player) ensure(e.player).push({ card: e.card, action: 'reveal', pitch: e.pitch });
       else if (e.type === 'discarded') ensure(lastKnownPlayer).push({ card: e.card, action: 'discard', pitch: e.pitch });
     });
     return byPlayer;
@@ -650,9 +652,11 @@
       } else if (e.type === 'modeSelected') {
         if (cur && (!e.card || e.card === cur.card)) cur.mode = e.mode;
         if (e.mode) secondary.modes.push(e.mode);
-      } else if (e.type === 'revealed' && byActive) {
-        if (cur) cur.reveals.push(e.card);
-        if (e.card) secondary.reveals.push(e.card);
+      } else if (e.type === 'revealed' && (byActive || !e.player)) {
+        // Sans joueur (« X is revealed ») : rattachée à l'action en cours, sans camp.
+        const rc = e.cards || (e.card ? [e.card] : []);
+        if (cur) rc.forEach(c => cur.reveals.push(c));
+        rc.forEach(c => secondary.reveals.push(c));
       } else if (e.type === 'blocked') {
         // blocage de l'attaque courante par le défenseur
         if (cur && e.player === defender && e.cards) e.cards.forEach((c, ci) => { cur.blocks.push(c); cur.blockCp.push((e.pitches && e.pitches[ci]) || null); });
@@ -1060,7 +1064,7 @@
 
   function passesFilter(e) {
     const info = eventLine(e);
-    if (!showTechnical && (info.secondary || !PRIMARY_TYPES.has(e.type)) && !['played', 'pitched', 'activated', 'blocked', 'discarded', 'damageTaken', 'lifeGained', 'modeSelected', 'goAgain', 'undo', 'conceded', 'gameWon', 'combatResult'].includes(e.type)) {
+    if (!showTechnical && (info.secondary || !PRIMARY_TYPES.has(e.type)) && !['played', 'pitched', 'activated', 'blocked', 'discarded', 'damageTaken', 'lifeLost', 'forfeited', 'lifeGained', 'modeSelected', 'goAgain', 'undo', 'conceded', 'gameWon', 'combatResult'].includes(e.type)) {
       return false;
     }
     return true;
@@ -1249,8 +1253,10 @@
     const ls = GAME.lifeSeries || { me: [], opp: [] };
     const meStart = (GAME.players.me && GAME.players.me.startLife) || ls.me[0] || 0;
     const oppStart = (GAME.players.opp && GAME.players.opp.startLife) || ls.opp[0] || 0;
-    let meEnd = ls.me.length ? ls.me[ls.me.length - 1] : meStart;
-    let oppEnd = ls.opp.length ? ls.opp[ls.opp.length - 1] : oppStart;
+    // PV finaux du parseur (début du dernier tour + ses deltas), repli série.
+    const fin = GAME.life || {};
+    let meEnd = fin[GAME.myName] != null ? fin[GAME.myName] : (ls.me.length ? ls.me[ls.me.length - 1] : meStart);
+    let oppEnd = fin[GAME.oppName] != null ? fin[GAME.oppName] : (ls.opp.length ? ls.opp[ls.opp.length - 1] : oppStart);
     if (GAME.result && !GAME.result.byConcession) {
       if (GAME.result.iWon === true) oppEnd = 0;
       else if (GAME.result.iWon === false) meEnd = 0;

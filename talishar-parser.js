@@ -22,7 +22,8 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const SCHEMA_VERSION = 16;  // v16 : endStats.firstPlayer = indicateur 0/1 (J2 qui commence n'était jamais « premier »)
+  const SCHEMA_VERSION = 17;  // v17 : pertes de vie, révélations sans joueur, blocages « … and … », forfait, undo consenti, PV finaux, formes transformées (audit lot 2)
+  // v16 : endStats.firstPlayer = indicateur 0/1 (J2 qui commence n'était jamais « premier »)
   // v15 : préfixe emoji retiré de `player` (« 🏳️ X conceded », « 💚 X gained N life ») → bon camp
                              // v14 : NULLE (winner = 0, « Offer/Claim Draw ») → result.draw, ni victoire ni défaite
   // v13 : partie fantôme du lobby (journal vide + stats d'une autre partie, n° vu sur l'UN OU L'AUTRE camp) → health KO
@@ -39,6 +40,21 @@
   const PARSER_VERSION = '2.3.1';
   // Nom canonique des héros dont Talishar a changé l'orthographe (clé = ID du log).
   const HERO_NAME_BY_ID = { jarl_vetreidi: 'Jarl Vetreiði' };
+  // Formes TRANSFORMÉES (le héros y passe en cours de partie, jamais au départ) →
+  // héros de départ. Le grabber capte parfois gameInfo APRÈS la transformation :
+  // sans ça « Viserai Usurper » et « Viserai, the Forsaken » faisaient deux
+  // adversaires distincts au tableau de bord (matchups coupés en deux).
+  const HERO_BASE_OF_FORM = {
+    viserai_usurper: { name: 'Viserai, the Forsaken', id: 'viserai_the_forsaken' },
+    blasmophet_levia_consumed: { name: 'Levia, Shadowborn Abomination', id: 'levia_shadowborn_abomination' }
+  };
+  function heroBaseForm(hero) {
+    if (!hero || !hero.name) return hero;
+    if (hero.id && HERO_BASE_OF_FORM[hero.id]) return Object.assign({}, HERO_BASE_OF_FORM[hero.id]);
+    const k = String(hero.name).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    if (!hero.id && HERO_BASE_OF_FORM[k]) return Object.assign({}, HERO_BASE_OF_FORM[k]);
+    return hero;
+  }
 
   const EQ_SLOTS = ['head', 'chest', 'arms', 'legs', 'weaponL', 'weaponR'];
 
@@ -56,6 +72,32 @@
   const LEAD_SYMBOLS_RE = /^[^\p{L}\p{N}]+/u;
   function cleanPlayerName(p) {
     return typeof p === 'string' ? p.replace(LEAD_SYMBOLS_RE, '').trim() : p;
+  }
+
+  // Découpe la liste d'un blocage (« A, B and C »). Talishar sépare les cartes par
+  // « , » et « and » — or certains NOMS en contiennent (« Command and Conquer »).
+  // On recolle les morceaux adjacents dont la réunion est un nom CONNU : `known`
+  // (Set de normName) = cartes vues ailleurs dans la partie + liste fixe.
+  const BLOCK_NAMES_WITH_SEP = ['Command and Conquer'];
+  let blockKnownNames = null;   // posé par parse() le temps du découpage
+  function splitBlockList(list) {
+    const pieces = [];
+    String(list).split(/,\s*/).forEach((chunk, ci) => {
+      chunk.split(/ and /).forEach((p, pi) => pieces.push({ t: p.trim(), sep: pi > 0 ? ' and ' : (ci > 0 ? ', ' : '') }));
+    });
+    const known = new Set(BLOCK_NAMES_WITH_SEP.map(n => normName(n)));
+    if (blockKnownNames) blockKnownNames.forEach(n => known.add(n));
+    const out = [];
+    for (let i = 0; i < pieces.length; i++) {
+      let best = null, bestJ = i;
+      let acc = pieces[i].t;
+      for (let j = i + 1; j < pieces.length && j < i + 5; j++) {
+        acc += pieces[j].sep + pieces[j].t;
+        if (known.has(normName(acc))) { best = acc; bestJ = j; }
+      }
+      if (best) { out.push(best); i = bestJ; } else if (pieces[i].t) out.push(pieces[i].t);
+    }
+    return out;
   }
 
   function classifyLine(line) {
@@ -85,7 +127,7 @@
     if ((m = line.match(/^(.+?) played (.+)$/))) return { type: 'played', player: m[1], card: m[2], fromArsenal: false, text: line };
     if ((m = line.match(/^(.+?) pitched (.+)$/))) return { type: 'pitched', player: m[1], card: m[2], text: line };
     if ((m = line.match(/^(.+?) activated (.+)$/))) return { type: 'activated', player: m[1], card: m[2], text: line };
-    if ((m = line.match(/^(.+?) blocked with (.+)$/))) { const cards = m[2].replace(/,? and /g, ', ').split(',').map(s => s.trim()).filter(Boolean); return { type: 'blocked', player: m[1], cards, text: line }; }
+    if ((m = line.match(/^(.+?) blocked with (.+)$/))) return { type: 'blocked', player: m[1], cards: splitBlockList(m[2]), text: line };
     if ((m = line.match(/^(.+?) was discarded$/))) return { type: 'discarded', card: m[1], text: line };
     // Bannissement (« <Carte> was banished. ») : Vynnset bannit une carte en début
     // de tour (moteur de Runechant), ou un effet (Cull…) bannit une carte. La ligne
@@ -110,6 +152,11 @@
     if ((m = line.match(/^(.+?) took (\d+) damage$/))) return { type: 'damageTaken', player: m[1], amount: parseInt(m[2], 10), text: line };
     if ((m = line.match(/^(.+?) is about to take (\d+) damage from(?: (.+))?$/))) return { type: 'damageAnnounced', player: m[1], amount: parseInt(m[2], 10), source: m[3] || null, text: line };
     if ((m = line.match(/^(.+?) gained (\d+) life$/))) return { type: 'lifeGained', player: m[1], amount: parseInt(m[2], 10), text: line };
+    // Perte de vie (≠ dégâts : ni prévenue ni bloquée). Deux formes Talishar :
+    //  · « <joueur> loses N life. »                    (Kiss of Death, Bloodrot Pox…)
+    //  · « 🩸<joueur> lost N life due to Blood Debt »   (fin de tour, Blood Debt)
+    // Sans elle, les PV de fin de tour divergeaient de 1 à 3 et le coup fatal était faux.
+    if ((m = line.match(/^(?:🩸)?\s*(.+?) (?:loses|lost) (\d+) life(?: due to (.+?))?\.?$/))) return { type: 'lifeLost', player: m[1].replace(/^.+? was put in the graveyard\.\s*/, '').trim(), amount: parseInt(m[2], 10), source: m[3] ? m[3].trim() : null, text: line };
     if (/^Combat resolved with no hit$/.test(line)) return { type: 'combatResult', hit: false, text: line };
     if ((m = line.match(/^Combat resolved with a hit for (\d+) damage$/))) return { type: 'combatResult', hit: true, amount: parseInt(m[1], 10), text: line };
     if ((m = line.match(/^🎯(.+?) was chosen as the target\.$/))) return { type: 'targeted', target: m[1], text: line };
@@ -124,6 +171,14 @@
       const ev = { type: 'revealed', player: m[1], card: m[2], text: line };
       if (m[3]) ev.fromOpponentDeck = true;
       return ev;
+    }
+    // Forme SANS joueur (« 👁️‍🗨️<Carte> is revealed », « A, B, C are revealed ») :
+    // dessus du deck (Entwine Lightning…) OU main ADVERSE (Cut from the Same
+    // Cloth, Provoke…). Le propriétaire n'est pas dit → player null : on ne
+    // l'attribue pas (la vue l'annote sur la carte responsable, sans camp).
+    if ((m = line.match(/^👁️‍🗨️(.+?) (?:is|are) revealed\.?$/))) {
+      const cards = m[1].split(/,\s*/).map(x => x.trim()).filter(Boolean);
+      return { type: 'revealed', player: null, card: cards[0], cards, text: line };
     }
     // Carte choisie par une capacité (ex. pouvoir d'Oscilio, Constella Intelligence :
     // « Card chosen: <carte> »). La ligne ne nomme pas le joueur → rattachée à
@@ -143,12 +198,16 @@
     // seulement la dernière action (LIFO). Sans ça, une carte annulée puis rejouée
     // (ex. Deathly Wail) reste en double et apparaît en faux « renfort ».
     if ((m = line.match(/^(.+?) requests to undo the last action$/))) return { type: 'undo', player: m[1], full: true, text: line };
-    if (/ allowed undoing the last action$/.test(line)) return { type: 'info', text: line };
+    // Accord de l'adversaire : c'est LUI qui rend l'annulation effective (une
+    // demande sans accord — refusée ou restée sans réponse — n'annule rien).
+    if (/ allowed undoing the last action$/.test(line)) return { type: 'undoAllowed', text: line };
     if ((m = line.match(/^(.+?) did not sink a card$/))) return { type: 'info', text: line };
     if ((m = line.match(/^(.+?) was put on the bottom of the deck!$/))) return { type: 'deckManipulation', card: m[1], text: line };
     if (/^⤵️ A card was put on the bottom of the deck\.$/.test(line)) return { type: 'deckManipulation', text: line };
     if ((m = line.match(/^🔄(.+?) deck was shuffled$/))) return { type: 'deckShuffled', text: line };
     if ((m = line.match(/^(.+?) conceded the game\.$/))) return { type: 'conceded', player: m[1], text: line };
+    // Forfait pour INACTIVITÉ (minuteur Talishar) : le perdant n'est pas mort.
+    if (/^🚩 The opponent forfeited due to inactivity\.?$/.test(line)) return { type: 'forfeited', text: line };
     if ((m = line.match(/^(.+?)\s*\((.+?)\)\s*won! 🎉$/))) return { type: 'gameWon', player: m[1], text: line };
     if (/^📊 Sending game result/.test(line)) return { type: 'info', text: line };
     if (/^The chain link was resolved\.$/.test(line)) return { type: 'chainLinkResolved', text: line };
@@ -727,7 +786,7 @@
     // héros (« Jarl Vetreidi » avant fin 09/2026, « Jarl Vetreiði » après).
     // On aligne sur l'orthographe actuelle de Talishar.
     const canonHero = hero => (hero.id && HERO_NAME_BY_ID[hero.id]) ? { name: HERO_NAME_BY_ID[hero.id], id: hero.id } : hero;
-    myHero = canonHero(myHero); oppHero = canonHero(oppHero);
+    myHero = heroBaseForm(canonHero(myHero)); oppHero = heroBaseForm(canonHero(oppHero));
     if (heroLabelIssues.length) meta.heroLabelIssues = heroLabelIssues;
     meta.capturedWith = clean(kv.captured_with);
     meta.capturedAt = clean(kv.captured_at);
@@ -945,6 +1004,15 @@
     });
     const names = Array.from(nameSet);
 
+    // Noms de cartes CONNUS de cette partie (pour recoller « Command and Conquer »
+    // dans un blocage) : cartes nommées par le chatLog brut + jouées/pitchées/
+    // activées + équipement. Posé le temps du découpage des lignes, puis remis à null.
+    blockKnownNames = new Set();
+    if (Array.isArray(rawChatLog)) rawChatLog.forEach(en => { SHOWDETAIL_RE.lastIndex = 0; let sm; const raw = String(en == null ? '' : en); while ((sm = SHOWDETAIL_RE.exec(raw))) blockKnownNames.add(normName(sm[2])); });
+    logLines.forEach(l => { const am = l.match(/ (?:played|pitched|activated) (.+?)(?: from arsenal)?$/); if (am) blockKnownNames.add(normName(am[1])); });
+    [meta.myEquipment, meta.oppEquipment].forEach(eq => Object.values(eq || {}).forEach(e => { if (e && e.name) blockKnownNames.add(normName(e.name)); }));
+    blockKnownNames.forEach(n => { if (!/ and |, /.test(n)) blockKnownNames.delete(n); });
+
     const turns = [];
     let current = { player: null, turnNumber: 0, label: 'Ouverture', events: [], _lineIdx: [] };
     turns.push(current);
@@ -1000,6 +1068,8 @@
       current.events.push(evt);
       current._lineIdx.push(idx);
     });
+
+    blockKnownNames = null;
 
     // 4) Résolution des identités me / opp
     // Ordre de fiabilité des signaux :
@@ -1323,13 +1393,26 @@
     // NB : un undo qui n'a plus rien à annuler (clics répétés, ou annulation
     // d'un simple « passed ») ne trouve aucune candidate — c'est attendu (rien
     // à l'écran ne dépendait de ce « passed »), pas une erreur.
+    // Ancien format sans ligne d'accord : toute demande valait annulation.
+    const undoNeedsConsent = logLines.some(l => / allowed undoing the last action$/.test(l));
     turns.forEach(t => {
       const ev = t.events;
       const remove = new Set();
       const isAction = p => p.type === 'played' || p.type === 'activated' || p.type === 'pitched' || p.type === 'blocked';
+      // Demande consentie EFFECTIVE : un « allowed undoing » la suit avant toute
+      // nouvelle demande (sinon refusée / ignorée → on ne retire rien).
+      const consented = u => {
+        if (!undoNeedsConsent) return true;
+        for (let k = u + 1; k < ev.length; k++) {
+          if (ev[k].type === 'undoAllowed') return true;
+          if (ev[k].type === 'undo' && ev[k].full) return false;
+        }
+        return false;
+      };
       ev.forEach((e, u) => {
         if (e.type !== 'undo') return;
         if (e.full) {
+          if (!consented(u)) return;
           // Annulation consentie : revert du JEU complet. On remonte au dernier
           // played/activated à annuler et on retire ce jeu + les effets de sa
           // résolution (menace/dégâts d'arcane, dégâts subis, gain de vie, carte
@@ -1341,11 +1424,14 @@
           // jeu (Hala demande, l'activation de Volzar d'Oscilio est annulée). On
           // vise donc la dernière action DU DEMANDEUR si elle existe (cas game 79),
           // sinon la dernière action de N'IMPORTE QUEL joueur (cas ci-dessus).
-          const isPlay = p => p.type === 'played' || p.type === 'activated';
-          const isEffect = q => q.type === 'pitched' || q.type === 'arcaneDamage' || q.type === 'damageTaken' || q.type === 'lifeGained' || q.type === 'cardChosen';
+          // Cible = la DERNIÈRE action (jeu, activation OU blocage), quel qu'en
+          // soit l'auteur. Avant, on visait le dernier JEU du demandeur : après un
+          // blocage (« X blocked with … » puis « X requests to undo »), c'était un
+          // jeu bien antérieur qui disparaissait à la place du blocage.
+          const isPlay = p => p.type === 'played' || p.type === 'activated' || p.type === 'blocked';
+          const isEffect = q => q.type === 'pitched' || q.type === 'arcaneDamage' || q.type === 'damageTaken' || q.type === 'lifeLost' || q.type === 'lifeGained' || q.type === 'cardChosen';
           let target = -1;
-          if (e.player) { for (let i = u - 1; i >= 0; i--) { if (!remove.has(i) && isPlay(ev[i]) && ev[i].player === e.player) { target = i; break; } } }
-          if (target < 0) { for (let i = u - 1; i >= 0; i--) { if (!remove.has(i) && isPlay(ev[i])) { target = i; break; } } }
+          for (let i = u - 1; i >= 0; i--) { if (!remove.has(i) && isPlay(ev[i])) { target = i; break; } }
           if (target >= 0) {
             remove.add(target);
             for (let j = target + 1; j < u; j++) { if (!remove.has(j) && isEffect(ev[j])) remove.add(j); }
@@ -1358,6 +1444,10 @@
           if (isAction(p) && (!e.player || p.player === e.player)) { remove.add(i); break; }
         }
       });
+      // Attaques annulées du joueur du tour : leur lien de chaîne a pu être capté
+      // (annulation après résolution) → retiré au §8b pour ne pas décaler la chaîne.
+      t._undoneAtk = [];
+      remove.forEach(i => { const p = ev[i]; if ((p.type === 'played' || p.type === 'activated') && p.player === t.player) t._undoneAtk.push(p.card); });
       if (remove.size) t.events = ev.filter((_, i) => !remove.has(i));
     });
 
@@ -1383,6 +1473,13 @@
           if (!(evt.player in life)) life[evt.player] = 40;
           life[evt.player] -= evt.amount;
           lifeHistory.push({ turnIndex: ti, player: evt.player, life: life[evt.player], delta: -evt.amount });
+        }
+        // Perte de vie (Blood Debt, Kiss of Death…) : retire des PV comme des
+        // dégâts, mais n'en est PAS (marquée `loss`, hors stats de dégâts).
+        if (evt.type === 'lifeLost' && evt.amount > 0) {
+          if (!(evt.player in life)) life[evt.player] = 40;
+          life[evt.player] -= evt.amount;
+          lifeHistory.push({ turnIndex: ti, player: evt.player, life: life[evt.player], delta: -evt.amount, loss: true });
         }
         if (evt.type === 'lifeGained' && evt.amount > 0) {
           if (!(evt.player in life)) life[evt.player] = 40;
@@ -1423,7 +1520,7 @@
     turns.forEach((t, ti) => {
       let dmgToMe = 0, dmgToOpp = 0;
       lifeHistory.forEach(h => {
-        if (h.turnIndex !== ti || h.delta >= 0) return;
+        if (h.turnIndex !== ti || h.delta >= 0 || h.loss) return;
         if (h.player === myName) dmgToMe += -h.delta;
         else if (h.player === oppName) dmgToOpp += -h.delta;
       });
@@ -1431,15 +1528,21 @@
       t.damageToOpp = dmgToOpp;
     });
 
-    // Vie finale : dernier point de la série
+    // Vie finale : PV au DÉBUT du dernier tour (dernier point de la série) PLUS
+    // les dégâts/soins/pertes de ce dernier tour (reconMe/reconOpp sortent de la
+    // boucle ci-dessus avec ces deltas appliqués). Avant, on s'arrêtait au début
+    // du dernier tour : le perdant restait au-dessus de 0.
     const finalLife = {};
-    if (myName) finalLife[myName] = lifeSeries.me.length ? lifeSeries.me[lifeSeries.me.length - 1] : startLifeMe;
-    if (oppName) finalLife[oppName] = lifeSeries.opp.length ? lifeSeries.opp[lifeSeries.opp.length - 1] : startLifeOpp;
+    if (myName) finalLife[myName] = lifeSeries.me.length ? reconMe : startLifeMe;
+    if (oppName) finalLife[oppName] = lifeSeries.opp.length ? reconOpp : startLifeOpp;
 
     // 8) Résultat
     let result = null;
     const wonLine = logLines.find(l => /won! 🎉/.test(l));
-    const concedeLine = logLines.find(l => /conceded the game\.$/.test(l));
+    // Forfait pour inactivité = fin SANS mort, comme un abandon (byConcession) ;
+    // byForfeit le distingue pour l'affichage.
+    const forfeitLine = logLines.find(l => /forfeited due to inactivity/.test(l));
+    const concedeLine = logLines.find(l => /conceded the game\.$/.test(l)) || forfeitLine;
     // Signal AUTORITAIRE : les stats officielles Talishar (endStats.me.won) se
     // basent sur le NUMÉRO de joueur → fiables même en MIROIR (héros identiques),
     // cas où la ligne « X won! » (par nom de héros) est ambiguë et donnait
@@ -1453,12 +1556,12 @@
       result = { winner: null, loser: null, byConcession: false, iWon: null, draw: true };
     } else if (esMe && typeof esMe.won === 'boolean') {
       const iWon = esMe.won;
-      result = { winner: iWon ? myName : oppName, loser: iWon ? oppName : myName, byConcession: !!concedeLine, iWon };
+      result = { winner: iWon ? myName : oppName, loser: iWon ? oppName : myName, byConcession: !!concedeLine, byForfeit: !!forfeitLine, iWon };
     } else if (wonLine) {
       const wm = wonLine.match(/^(.+?)\s*\(.+?\)\s*won! 🎉/);
       const winner = wm ? wm[1] : null;
       const loser = winner ? (winner === myName ? oppName : myName) : null;
-      result = { winner, loser, byConcession: !!concedeLine, iWon: myName ? winner === myName : null };
+      result = { winner, loser, byConcession: !!concedeLine, byForfeit: !!forfeitLine, iWon: myName ? winner === myName : null };
     }
 
     // 8b) Liens de combat (attaque/défense EFFECTIVES, buffs compris) rattachés
@@ -1467,6 +1570,18 @@
     turns.forEach(t => {
       const key = (t.player || '') + '#' + t.turnNumber;
       t.chain = chainRes.chain.filter(c => c.turn === key || (t.turnNumber === 0 && c.turn === '__opening__'));
+      // Lien d'une attaque ANNULÉE (puis souvent rejouée) : la chaîne compte alors
+      // la carte plus de fois que le tour ne la joue → on retire les liens en
+      // TROP, les plus anciens d'abord (le rejeu, lui, est le bon). Sans ça, les
+      // liens suivants étaient appariés à la mauvaise attaque dans la Table.
+      (t._undoneAtk || []).forEach(card => {
+        const k = normName(card);
+        const inChain = t.chain.filter(c => normName(c.card) === k).length;
+        const plays = t.events.filter(e => (e.type === 'played' || e.type === 'activated') && e.player === t.player && normName(e.card) === k).length;
+        let extra = inChain - plays;
+        if (extra > 0) t.chain = t.chain.filter(c => !(normName(c.card) === k && extra-- > 0));
+      });
+      delete t._undoneAtk;
     });
 
     // 9) Cartes vues
@@ -1483,7 +1598,7 @@
 
     // 11) Stats de base
     let damageDealt = 0, damageTaken = 0, blocks = 0, pitches = 0;
-    lifeHistory.forEach(h => { if (h.delta < 0) { if (h.player === myName) damageTaken += -h.delta; else if (h.player === oppName) damageDealt += -h.delta; } });
+    lifeHistory.forEach(h => { if (h.delta < 0 && !h.loss) { if (h.player === myName) damageTaken += -h.delta; else if (h.player === oppName) damageDealt += -h.delta; } });
     turns.forEach(t => t.events.forEach(e => {
       if (e.type === 'blocked' && e.player === myName) blocks++;
       if (e.type === 'pitched' && e.player === myName) pitches++;
@@ -1528,8 +1643,15 @@
       const heavy = Object.keys(played).filter(k => played[k] >= 6).sort((a, b) => played[b] - played[a]);
       if (heavy.length >= 3)
         flagHealth('Duplication probable du journal : ' + heavy.length + ' cartes jouées 6+ fois (ex. « ' + heavy[0] + ' » ×' + played[heavy[0]] + ').');
+      // Partie ABANDONNÉE PENDANT L'OUVERTURE (aucun tour, mais fin de partie
+      // réelle) : stats de fin qui portent CE n° de partie + ligne d'abandon ou de
+      // victoire. Légitime : l'adversaire a pu ne jamais agir (joueurs « non
+      // résolus ») et le journal n'a aucun tour — ce n'est pas une capture de lobby.
+      const es0 = endStatsRes.endStats || {};
+      const esOwn = !!gameId && ['me', 'opp'].some(k => es0[k] && es0[k].gameId === String(gameId));
+      const openingEnd = realTurns === 0 && esOwn && logLines.some(l => /conceded the game\.$|won! 🎉$|forfeited due to inactivity/.test(l));
       // E. Joueurs non résolus.
-      if (!myName || !oppName) flagHealth('Joueurs non résolus (toi = ' + (myName || '?') + ', adversaire = ' + (oppName || '?') + ').');
+      if ((!myName || !oppName) && !openingEnd) flagHealth('Joueurs non résolus (toi = ' + (myName || '?') + ', adversaire = ' + (oppName || '?') + ').');
       // F. Nom de joueur = TEXTE D'UI parasite (« Unknown's Turn », « PRIORITY »)
       //    scrapé par erreur : signature d'une capture prise sur l'écran replay/
       //    résumé Talishar, où l'état n'est plus lisible (game fantôme #1750820).
@@ -1558,7 +1680,7 @@
       //    Sans objet pour une partie générée depuis un replay (stats tirées du même
       //    paquet) : une partie abandonnée au tour 0 est alors légitime.
       const fromReplay = /^replay\b/.test(meta.capturedWith || '');
-      if ((es.me || es.opp) && realTurns === 0 && !fromReplay)
+      if ((es.me || es.opp) && realTurns === 0 && !fromReplay && !openingEnd)
         flagHealth('Journal vide (aucun tour) alors que des stats de fin sont présentes — capture prise sur le lobby, stats d’une autre partie.');
     }
 
