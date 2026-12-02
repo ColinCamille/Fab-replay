@@ -11,8 +11,9 @@
   --red: #e0555a;
   --green: #4fb87a;
   --text: #e9e6da;
-  --text-dim: #8b8fa3;
-  --text-faint: #565b6e;
+  --text-dim: #9ca0b3;
+  /* ≥ 4,5:1 sur --bg / --panel / --panel-2 (WCAG AA ; l'ancien #565b6e : 2,7:1). */
+  --text-faint: #80869a;
   --panel-3: #1b2233;
   --line-2: #323a52;
   /* Accent DYNAMIQUE du tableau de bord (recoloré selon le héros sélectionné) */
@@ -637,6 +638,36 @@ footer a{color:var(--text-dim)}
 }
 .eq-empty{font-size:.65rem;color:var(--text-faint);font-style:italic}
 
+/* Bandeau du Déroulé sur TÉLÉPHONE : portraits réduits (les noms ne sont plus
+   coupés à 2-3 lettres, ils passent sur 2 lignes) et équipement sur UNE ligne
+   qui défile (au lieu d'~600px de cartes empilées). */
+@media (max-width:600px){
+  .hero-avatar{width:3.4rem;height:4.75rem}
+  .match-heroes{gap:8px}
+  .match-side{gap:7px}
+  .hero-meta .hname{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;font-size:.92rem}
+  .eq-slots{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+  .eq-slot{width:2.9rem;height:4rem}
+  .eq-label{width:26px}
+}
+/* Déroulé sur GRAND écran : bandeau, onglets et fil élargis ; le bandeau met
+   l'équipement à côté des héros ; la courbe de vie et les cartes vues passent
+   dans une colonne à droite → le fil des tours démarre tout en haut. */
+@media (min-width:1200px){
+  #scoreboard:not(.sb-wide) #matchBanner,
+  #scoreboard:not(.sb-wide) .replay-tabs,
+  #scoreboard:not(.sb-wide) #tab-replay.active{width:min(96vw,1600px);margin-inline:calc(50% - min(48vw,800px));box-sizing:border-box}
+  #scoreboard:not(.sb-wide) .match-card{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);column-gap:28px;grid-auto-flow:row dense;align-items:center}
+  #scoreboard:not(.sb-wide) .match-card > .match-health,#scoreboard:not(.sb-wide) .match-card > .match-trunc{grid-column:1 / -1}
+  #scoreboard:not(.sb-wide) .match-card > .match-heroes,#scoreboard:not(.sb-wide) .match-card > .match-verdict,#scoreboard:not(.sb-wide) .match-card > .match-meta{grid-column:1}
+  #scoreboard:not(.sb-wide) .match-card > .eq-strip{grid-column:2;border-top:0;padding-top:4px}
+  #scoreboard:not(.sb-wide) .match-card > .match-meta{margin-bottom:0}
+  #scoreboard:not(.sb-wide) .hero-meta .hname{white-space:normal;overflow-wrap:anywhere}
+  #tab-replay.active{display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,.55fr);column-gap:22px;grid-auto-flow:row dense;align-items:start}
+  #tab-replay > #chainWrap,#tab-replay > #turnDetail{grid-column:1}
+  #tab-replay > #curveWrap,#tab-replay > #knownCardsWrap{grid-column:2}
+}
+
 /* ---------- Loading shimmer ---------- */
 @keyframes tlgShimmer{0%{background-position:-160px 0}100%{background-position:160px 0}}
 .shimmer{
@@ -840,6 +871,7 @@ footer a{color:var(--text-dim)}
 #dashboardBody .hcard .rec .wr{font-size:.84rem}
 #dashboardBody .hcard .rec .wr.good{color:var(--green)} #dashboardBody .hcard .rec .wr.bad{color:var(--red)} #dashboardBody .hcard .rec .wr.mid{color:#d8c06a}
 #dashboardBody .hcard .rec .wl{color:rgba(233,230,218,.75);font-weight:500}
+#dashboardBody .hcard .rec2{display:none}
 #dashboardBody .hcard .name{font-size:.74rem;color:var(--text-dim);text-align:center;line-height:1.15}
 #dashboardBody .hcard:hover .frame{border-color:var(--accent-dim);transform:translateY(-2px)}
 #dashboardBody .hcard[aria-pressed="true"] .frame{border-color:var(--accent);box-shadow:0 0 0 3px rgba(var(--accent-rgb),.25),0 8px 22px rgba(0,0,0,.5);transform:translateY(-3px)}
@@ -945,7 +977,7 @@ footer a{color:var(--text-dim)}
 #dashboardBody .muhl .hl .info{flex:1;min-width:0}
 #dashboardBody .muhl .hl .htag{font-size:.56rem;text-transform:uppercase;letter-spacing:.06em}
 #dashboardBody .muhl .hl.best .htag{color:var(--green)} #dashboardBody .muhl .hl.worst .htag{color:var(--red)}
-#dashboardBody .muhl .hl .hnm{font-size:.88rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+#dashboardBody .muhl .hl .hnm{font-size:.88rem;line-height:1.2;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere;margin-top:1px}
 #dashboardBody .muhl .hl .hrt{text-align:right}
 #dashboardBody .muhl .hl .hpc{font-family:'JetBrains Mono',monospace;font-weight:700;font-size:1.05rem;line-height:1}
 #dashboardBody .muhl .hl.best .hpc{color:var(--green)} #dashboardBody .muhl .hl.worst .hpc{color:var(--red)}
@@ -955,7 +987,9 @@ footer a{color:var(--text-dim)}
 #dashboardBody .mu-row.mu-low{opacity:.5}
 #dashboardBody .mu-av{width:30px;height:30px;border-radius:8px;flex-shrink:0;overflow:hidden;position:relative;border:1px solid var(--line-2);display:flex;align-items:center;justify-content:center}
 #dashboardBody .mu-av .mono{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:.85rem}
-#dashboardBody .mu-nm{width:5.5rem;flex-shrink:0;font-size:.82rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Nom d'adversaire : jusqu'à 2 lignes (« Viserai, the… » vs « Viserai Usur… »
+   se distinguent), infobulle avec le nom complet. */
+#dashboardBody .mu-nm{width:8.5rem;flex-shrink:0;font-size:.8rem;line-height:1.2;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
 #dashboardBody .mu-track{flex:1;height:9px;border-radius:5px;background:var(--panel-3);overflow:hidden;position:relative}
 #dashboardBody .mu-track .fill{height:100%;background:var(--green);border-radius:5px}
 #dashboardBody .mu-track .mid{position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:rgba(233,230,218,.25)}
@@ -994,6 +1028,8 @@ footer a{color:var(--text-dim)}
 #dashboardBody .tbl th{color:var(--text-dim);font-weight:600;font-size:.64rem;text-transform:uppercase;letter-spacing:.03em}
 #dashboardBody .tbl td{font-family:'JetBrains Mono',monospace;font-variant-numeric:tabular-nums}
 #dashboardBody .tbl td:first-child{font-family:'Inter',sans-serif}
+/* Colonne des noms FIGÉE quand le tableau défile en largeur (mobile). */
+#dashboardBody .tbl th:first-child,#dashboardBody .tbl td:first-child{position:sticky;left:0;z-index:1;background:var(--panel);box-shadow:1px 0 0 var(--line)}
 #dashboardBody .tbl td.hit{color:var(--red)}
 #dashboardBody .tbl .muted{color:var(--text-faint)}
 #dashboardBody .tbl th.sortable{cursor:pointer;user-select:none}
@@ -1026,7 +1062,10 @@ footer a{color:var(--text-dim)}
 #dashboardBody .mini .mono{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:1.1rem}
 #dashboardBody .mini.opp{margin-left:-14px;transform:rotate(4deg);box-shadow:-4px 0 10px rgba(0,0,0,.4)}
 #dashboardBody .gcard .body{flex:1;min-width:0}
-#dashboardBody .gcard .mu{font-size:.85rem;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Matchup sur 2 lignes max : le nom (long) de mon héros ne masque plus
+   l'adversaire (nom complet en infobulle). */
+#dashboardBody .gcard .mu{font-size:.85rem;line-height:1.25;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+#dashboardBody .gcard .mu .op{color:var(--text)}
 #dashboardBody .gcard .mu .me{color:var(--accent);font-weight:600}
 #dashboardBody .gcard .mu .vs{color:var(--text-faint);font-size:.78rem;margin:0 3px}
 #dashboardBody .gcard .gsub{font-size:.65rem;color:var(--text-faint);margin-top:3px;font-family:'JetBrains Mono',monospace}
@@ -1085,7 +1124,7 @@ footer a{color:var(--text-dim)}
   /* Grille maîtresse : filtres (haut) · rail (gauche) · résumé · historique · matchups · cartes.
      Rail élargi, colonne droite (matchups/cartes) élargie, historique un peu réduit. */
   #dashboardBody .hxwrap{display:grid;gap:16px;align-items:start;
-    height:calc(100vh + 60px);   /* borné (pas de croissance à l'infini) mais un peu plus haut que l'écran ; chaque panneau défile en interne, bas alignés */
+    height:max(calc(100vh + 60px), 1000px);   /* plancher : à 1280×720 les panneaux bas n'affichaient qu'une ligne ; borné (pas de croissance à l'infini) mais un peu plus haut que l'écran ; chaque panneau défile en interne, bas alignés */
     grid-template-columns:278px minmax(0,1.18fr) minmax(0,1fr);
     grid-template-rows:auto auto minmax(0,1fr) minmax(0,1fr);
     grid-template-areas:
@@ -1120,9 +1159,12 @@ footer a{color:var(--text-dim)}
   #dashboardBody .hcard .frame{width:3.3rem;height:4.4rem;flex:0 0 auto;border-radius:10px}
   #dashboardBody .hcard .frame .mono{font-size:1.65rem}
   #dashboardBody .hcard .frame.all .mono{font-size:1.4rem}
-  #dashboardBody .hcard .rec{padding:3px 2px 4px;font-size:.6rem}
-  #dashboardBody .hcard .rec .wr{font-size:.74rem}
-  #dashboardBody .hcard .name{flex:1;min-width:0;text-align:left;font-size:.92rem;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #dashboardBody .hcard .frame .rec{display:none}
+  #dashboardBody .hcard .rec2{display:block;flex:0 0 auto;text-align:right;font-family:'JetBrains Mono',monospace;font-size:.66rem;font-weight:700;line-height:1.3}
+  #dashboardBody .hcard .rec2 .wr{font-size:.82rem}
+  #dashboardBody .hcard .rec2 .wr.good{color:var(--green)} #dashboardBody .hcard .rec2 .wr.bad{color:var(--red)} #dashboardBody .hcard .rec2 .wr.mid{color:#d8c06a}
+  #dashboardBody .hcard .rec2 .wl{color:var(--text-dim);font-weight:500}
+  #dashboardBody .hcard .name{flex:1;min-width:0;text-align:left;font-size:.9rem;line-height:1.2;color:var(--text);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
   #dashboardBody .hcard[aria-pressed="true"] .name{color:var(--accent)}
 
   /* ---- Résumé : avatar · méta · tendance intégrée · winrate, puis KPIs ---- */
@@ -1164,7 +1206,7 @@ footer a{color:var(--text-dim)}
   #dashboardBody #hxSubMatchups .muhl{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
   #dashboardBody #hxSubMatchups .muhl .hl{min-width:0;overflow:hidden}
   #dashboardBody #hxSubMatchups .muhl .hl .info{min-width:0}
-  #dashboardBody #hxSubMatchups .muhl .hl .htag,#dashboardBody #hxSubMatchups .muhl .hl .hnm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #dashboardBody #hxSubMatchups .muhl .hl .htag{letter-spacing:.02em;overflow-wrap:anywhere}
   #dashboardBody #hxSubMatchups .muhl .hl .hrt{flex:0 0 auto}
 
   /* En-têtes propres aux panneaux (masqués sur mobile) : titre + bouton agrandir. */
@@ -1212,8 +1254,12 @@ footer a{color:var(--text-dim)}
      toutes les options sur UNE seule ligne (au lieu de passer à la ligne dans la
      colonne étroite). Scopé à la vue dashboard active — la vue replay est intacte. */
   body:has(#dashboardView.view.active) #toolsBar{width:min(97vw,1560px);max-width:none}
-  body:has(#dashboardView.view.active) #toolsBar .tools-row{flex-wrap:nowrap;gap:6px}
-  body:has(#dashboardView.view.active) #toolsBar .tools-row .lib-btn{flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:7px 10px;font-size:.78rem}
+  /* Une ligne quand ça tient, sinon retour à la ligne — jamais de libellé
+     tronqué (connecté, les 7 boutons étaient coupés même à 1440px). */
+  body:has(#dashboardView.view.active) #toolsBar .tools-row{flex-wrap:wrap;gap:6px}
+  body:has(#dashboardView.view.active) #toolsBar .tools-row .lib-btn{flex:0 0 auto;white-space:nowrap;padding:7px 10px;font-size:.78rem}
+  /* En-tête aligné sur la largeur du tableau de bord (au lieu de 45rem). */
+  body:has(#dashboardView.view.active) > header{max-width:min(97vw,1560px)}
   /* le texte d'aide (redondant sur PC) laisse la place aux boutons */
   body:has(#dashboardView.view.active) #toolsBar .tools-row .lib-hint{display:none}
 }
@@ -1631,7 +1677,10 @@ header .brand{margin-bottom:0}
 /* Mobile : le header passe en colonne (flex-wrap) et l'avatar se cale à GAUCHE.
    Ancré à right:0, le menu (330px) partait alors hors de l'écran par la gauche.
    On l'ancre donc à gauche pour qu'il s'ouvre vers l'intérieur de l'écran. */
-@media (max-width:899px){ .fmenu{ left:0; right:auto; } }
+/* < 900px : le header peut passer à la ligne (avatar à gauche) ou non (avatar à
+   droite, ex. 560-899px) → menu FIXE calé sur le bord droit de l'écran, sous
+   le bouton : jamais hors de l'écran, quelle que soit la position de l'avatar. */
+@media (max-width:899px){ .fmenu{ position:fixed; top:auto; left:auto; right:12px; margin-top:8px; max-height:calc(100vh - 90px); overflow-y:auto } }
 .fm-head{display:flex; align-items:center; gap:10px}
 .fm-name{font-size:.9rem}
 .fm-muted{color:var(--text-faint)}
@@ -1676,4 +1725,18 @@ header .brand{margin-bottom:0}
    l'écran tant que le plateau est visible — plus besoin de défiler pour avancer. */
 @media (max-width:899px){
   .br-player{position:sticky;bottom:0;z-index:5;box-shadow:0 -6px 18px rgba(0,0,0,.45)}
+}
+
+/* Écrans TACTILES : cibles d'au moins ~40-44px (elles faisaient 22-32px). */
+@media (pointer:coarse){
+  #dashboardBody .gfav,#dashboardBody .gtagbtn,#dashboardBody .gdel{min-width:40px;min-height:40px}
+  #dashboardBody .chip{min-height:38px;padding-inline:14px}
+  #dashboardBody .seg button{min-height:40px}
+  #dashboardBody .hx-expand{width:40px;height:40px}
+  #dashboardBody .ctoggle button{min-height:40px}
+  .replay-tab-btn,.back-btn,.lib-btn{min-height:44px}
+  .nav-btns button{min-width:44px;min-height:44px}
+  .br-zoom-close{min-width:40px;min-height:40px}
+  .fm-x,.fmenu .see,.fm-link{min-height:36px;min-width:36px}
+  .fmenu .btn{min-height:40px}
 }
