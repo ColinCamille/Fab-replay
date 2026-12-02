@@ -348,6 +348,10 @@ header{
 #turnBoard .pill b{font-family:'JetBrains Mono',monospace;font-size:.95rem}
 #turnBoard .pill.dealt{border-color:rgba(var(--accent-rgb),.4)} #turnBoard .pill.dealt b{color:var(--accent)}
 #turnBoard .pill.taken b{color:var(--red)}
+/* Faits du tour hors passes d'armes : transformation de héros, charges de soul */
+#turnBoard .tnotes{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+#turnBoard .tnote{font-size:.74rem;color:var(--text-dim);padding:3px 8px;border-radius:8px;background:var(--panel-2);border:1px solid var(--line);overflow-wrap:anywhere}
+#turnBoard .tnote b{color:var(--text)}
 
 /* Bande main/arsenal repliée */
 #turnBoard .rhold{background:var(--panel);border:1px solid var(--line);border-radius:10px;margin-bottom:14px}

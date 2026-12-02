@@ -443,7 +443,7 @@
     });
   }
 
-  const PRIMARY_TYPES = new Set(['played', 'pitched', 'activated', 'blocked', 'discarded', 'damageTaken', 'lifeLost', 'forfeited', 'lifeGained', 'targeted', 'revealed', 'modeSelected', 'goAgain', 'undo', 'conceded', 'gameWon', 'combatResult']);
+  const PRIMARY_TYPES = new Set(['played', 'pitched', 'activated', 'blocked', 'discarded', 'damageTaken', 'lifeLost', 'forfeited', 'transform', 'charged', 'lifeGained', 'targeted', 'revealed', 'modeSelected', 'goAgain', 'undo', 'conceded', 'gameWon', 'combatResult']);
 
   // Chaque événement → { icon, cards[], text, secondary }. L'icône remplace
   // l'ancien badge texte, et `cards` porte TOUTES les cartes (un blocage à
@@ -463,6 +463,8 @@
       case 'revealed': return { icon: '👁️', cards: e.cards || [e.card], text: e.player ? `<b>${e.player}</b> révèle` : `Carte${(e.cards || []).length > 1 ? 's' : ''} révélée${(e.cards || []).length > 1 ? 's' : ''}` };
       case 'lifeLost': return { icon: '🩸', text: `<b>${e.player}</b> perd <b>${e.amount}</b> PV${e.source ? ' (' + e.source + ')' : ''}` };
       case 'forfeited': return { icon: '🚩', text: `Forfait pour inactivité` };
+      case 'transform': return { icon: '🕷', text: `Transformation : ${e.from} → <b>${e.to}</b>` };
+      case 'charged': return { icon: '📿', cards: [e.card], text: `Chargée en soul` };
       case 'modeSelected': return { icon: '🔀', text: `Mode de ${e.card} : ${e.mode}` };
       case 'goAgain': return { icon: '🔁', text: `${e.card} — rejoue` };
       case 'undo': return { icon: '↩️', text: `<b>${e.player}</b> annule` };
@@ -654,12 +656,34 @@
     const secondary = { pitch: 0, activate: 0, reveals: [], modes: [] };
     let cur = null;
     const close = () => { if (cur) { exchanges.push(cur); cur = null; } };
+    // Attaquants de la chaîne de combat de ce tour (autorité, cf. CLAUDE.md §7) :
+    // une carte du joueur actif qui n'en fait PAS partie, jouée pendant une passe
+    // ouverte, est une RÉACTION d'attaque (pump), pas une nouvelle attaque.
+    const nm = (root.TalisharParser && root.TalisharParser.normName) || (x => String(x || '').toLowerCase());
+    const chainLeft = {};
+    (t.chain || []).forEach(c => { if (c && c.card) { const k = nm(c.card); chainLeft[k] = (chainLeft[k] || 0) + 1; } });
+    const hasChain = Object.keys(chainLeft).length > 0;
+    const takeChainSlot = card => { const k = nm(card); if (chainLeft[k] > 0) { chainLeft[k]--; return true; } return false; };
     t.events.forEach(e => {
       const byActive = e.player === active;
+      if ((e.type === 'played' || e.type === 'activated') && byActive && cur && !cur.result) {
+        // Passe d'armes en cours (pas encore résolue). Réaction d'attaque si la
+        // défense a déjà eu lieu (blocage / réponse), ou si la chaîne connaît
+        // l'attaque en cours mais pas cette carte. Avant : la passe était coupée
+        // (« Bloqué · 0 » puis la réaction présentée comme attaque non bloquée).
+        const afterDefense = cur.blocks.length > 0 || cur.defense.length > 0;
+        const isNewAttack = hasChain ? (chainLeft[nm(e.card)] > 0) : false;
+        if ((afterDefense && !isNewAttack) || (hasChain && cur.inChain && !isNewAttack)) {
+          cur.pumps.push({ card: e.card, cp: e.pitch, isActivation: e.type === 'activated' });
+          if (e.type === 'activated') secondary.activate++;
+          return;
+        }
+      }
       if ((e.type === 'played' || e.type === 'activated') && byActive) {
         close();
         cur = { card: e.card, cp: e.pitch, isActivation: e.type === 'activated', fromArsenal: !!e.fromArsenal,
-                blocks: [], blockCp: [], defense: [], reveals: [], pitchCost: [], mode: null, result: null };
+                blocks: [], blockCp: [], defense: [], reveals: [], pitchCost: [], pumps: [], mode: null, result: null,
+                inChain: takeChainSlot(e.card) };
         if (e.type === 'activated') secondary.activate++;
       } else if ((e.type === 'played' || e.type === 'activated') && e.player === defender && cur) {
         // Réaction du défenseur PENDANT l'attaque (hors blocage) : prévention
@@ -776,8 +800,11 @@
     if (ex.pitchCost.length) subs.push('🔥 pitch <b>' + ex.pitchCost.map(p => escapeHtml(p.card)).join(', ') + '</b>');
     ex.reveals.forEach(c => subs.push('👁 révèle <b>' + escapeHtml(c) + '</b>'));
     if (ex.chainKw && ex.chainKw.length) subs.push(ex.chainKw.map(k => '<span class="ekw">' + escapeHtml(KW_LABEL[k] || k) + '</span>').join(' '));
+    // Réactions d'attaque (pumps) jouées pendant la passe : dans la même passe.
+    if (ex.pumps && ex.pumps.length) subs.push('↩ réaction <b>' + ex.pumps.map(p => escapeHtml(p.card)).join(', ') + '</b>');
     meta.innerHTML = '<div class="ecn">' + escapeHtml(ex.card) + '</div>'
       + (subs.length ? '<div class="esub">' + subs.join(' · ') + '</div>' : '');
+    (ex.pumps || []).forEach(p => cardrow.appendChild(makeMini(p.card, mine ? 'me' : 'opp', p.cp)));
     cardrow.appendChild(meta);
     div.appendChild(cardrow);
 
@@ -843,8 +870,33 @@
       + '<div class="pills">'
         + '<div class="pill dealt">⚔ <span class="lbl">Infligé</span> <b>' + dealt + '</b></div>'
         + '<div class="pill taken">🩸 <span class="lbl">Subi</span> <b>' + taken + '</b></div>'
-      + '</div>';
+      + '</div>'
+      + turnNotesHtml(t);
     return div;
+  }
+
+  // Faits du tour absents des passes d'armes : transformations de héros (ligne
+  // « X becomes Y » OU forme relevée en début de tour suivant — Levia → Blasmophet
+  // ne loggue rien) et cartes chargées en soul (« X was charged. »).
+  function turnNotesHtml(t) {
+    const notes = [];
+    const nm = (root.TalisharParser && root.TalisharParser.normName) || (x => String(x || '').toLowerCase());
+    const same = (a, b) => nm(a).replace(/[^a-z0-9]/g, '') === nm(b).replace(/[^a-z0-9]/g, '');
+    const seen = new Set();
+    (t.events || []).forEach(e => {
+      if (e.type === 'transform' && e.from && e.to && !same(e.from, e.to)) { seen.add(nm(e.to).replace(/[^a-z0-9]/g, '')); notes.push('🕷 ' + escapeHtml(e.from) + ' → <b>' + escapeHtml(e.to) + '</b>'); }
+    });
+    // Changement de forme vu au début du tour SUIVANT (transformation pendant ce tour).
+    const turns = GAME.turns || [], i = turns.indexOf(t), nx = i >= 0 ? turns[i + 1] : null;
+    if (t.heroForm && nx && nx.heroForm) {
+      ['me', 'opp'].forEach(sd => {
+        const a = t.heroForm[sd], b = nx.heroForm[sd];
+        if (a && b && !same(a, b) && !seen.has(nm(b).replace(/[^a-z0-9]/g, ''))) notes.push('🕷 ' + escapeHtml(a) + ' → <b>' + escapeHtml(b) + '</b>');
+      });
+    }
+    const charged = (t.events || []).filter(e => e.type === 'charged' && e.card).map(e => e.card);
+    if (charged.length) notes.push('📿 Chargé' + (charged.length > 1 ? 'es' : 'e') + ' en soul : <b>' + charged.map(escapeHtml).join(', ') + '</b>');
+    return notes.length ? '<div class="tnotes">' + notes.map(n => '<span class="tnote">' + n + '</span>').join('') + '</div>' : '';
   }
 
   // Encart pour un tour RECONSTRUIT (journal tronqué par Talishar) : on explique
@@ -1083,7 +1135,7 @@
 
   function passesFilter(e) {
     const info = eventLine(e);
-    if (!showTechnical && (info.secondary || !PRIMARY_TYPES.has(e.type)) && !['played', 'pitched', 'activated', 'blocked', 'discarded', 'damageTaken', 'lifeLost', 'forfeited', 'lifeGained', 'modeSelected', 'goAgain', 'undo', 'conceded', 'gameWon', 'combatResult'].includes(e.type)) {
+    if (!showTechnical && (info.secondary || !PRIMARY_TYPES.has(e.type)) && !['played', 'pitched', 'activated', 'blocked', 'discarded', 'damageTaken', 'lifeLost', 'forfeited', 'transform', 'charged', 'lifeGained', 'modeSelected', 'goAgain', 'undo', 'conceded', 'gameWon', 'combatResult'].includes(e.type)) {
       return false;
     }
     return true;
@@ -1461,6 +1513,7 @@
       Replay: root.Replay,
       reconcileCertain,
       extractTurnCards,
+      groupTurn,
       // Images (tests) : modules injectés + table d'identifiants de la partie.
       _cardImage: resolveCardImage,
       _setImageContext: (ci, br, game) => { root.CardImages = ci; root.BoardReplay = br; CUR_IDS = game ? br.collectCardIds(game) : {}; },

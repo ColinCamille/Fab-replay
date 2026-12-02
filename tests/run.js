@@ -3616,6 +3616,29 @@ console.log('Audit lot 2 (Table) —');
   eq(Parser.normName('Jarl Vetreiði'), Parser.normName('Jarl Vetreidi'), 'normName : ð = d');
 })();
 
+// ---------- Lot 2 de l'audit : Déroulé ----------
+console.log('Audit lot 2 (Déroulé) —');
+(function () {
+  const RP = require('../js/replay.js');
+  RP._setTestContext(Parser, 'Me', []);
+  // Réaction d'attaque après le blocage : même passe d'armes (plus de « Bloqué · 0 » + fausse attaque).
+  const t = { player: 'Me', side: 'me', turnNumber: 1, chain: [{ card: 'Snatch', power: 7 }], events: [
+    { type: 'played', player: 'Me', card: 'Snatch' }, { type: 'blocked', player: 'Opp', cards: ['Sink Below'] },
+    { type: 'played', player: 'Me', card: 'Pound for Pound' }, { type: 'combatResult', hit: true, amount: 3 }, { type: 'chainLinkResolved' }] };
+  const g = RP.groupTurn(t, 'Me', 'Opp');
+  eq(g.exchanges.length, 1, 'Déroulé : réaction d\'attaque dans la même passe');
+  eq(g.exchanges[0].pumps.map(p => p.card).join('|') + '|' + g.exchanges[0].result.amount, 'Pound for Pound|3', 'Déroulé : réaction rattachée, résultat sur la passe bloquée');
+  // Nouvelle attaque connue de la chaîne : nouvelle passe.
+  const t2 = { player: 'Me', side: 'me', turnNumber: 1, chain: [{ card: 'Snatch' }, { card: 'Zap' }], events: [
+    { type: 'played', player: 'Me', card: 'Snatch' }, { type: 'combatResult', hit: true, amount: 4 }, { type: 'chainLinkResolved' },
+    { type: 'played', player: 'Me', card: 'Zap' }, { type: 'combatResult', hit: false }] };
+  eq(RP.groupTurn(t2, 'Me', 'Opp').exchanges.length, 2, 'Déroulé : deux attaques = deux passes');
+  // Durée : jamais « 0 s » inventé (une seule action horodatée).
+  const raw = "=== Talishar game 97 — test ===\n\nMe's turn 1 has begun.\nMe played Snatch\n\n=== META ===\nme: Me\nopp: Opp\n\n=== TIMESTAMPS ===\n[1] 1700000000\n";
+  const r = Parser.parse(raw);
+  eq(r.turns.find(x => x.turnNumber === 1).durationSec, null, 'Déroulé : pas de durée mesurée → null (pas « 0 s »)');
+})();
+
 // ---------- Bilan ----------
 replayGrabberTests().catch(e => { failed++; console.error('  ✗ replay grabber : ' + e.stack); })
   .then(() => heroImageTests()).catch(e => { failed++; console.error('  ✗ images héros : ' + e.stack); })

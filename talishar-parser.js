@@ -22,7 +22,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const SCHEMA_VERSION = 17;  // v17 : pertes de vie, révélations sans joueur, blocages « … and … », forfait, undo consenti, PV finaux, formes transformées (audit lot 2)
+  const SCHEMA_VERSION = 18;  // v18 : Viserai usurpe (transform), ð = d, durées 0 s retirées ; v17 : pertes de vie, révélations sans joueur, blocages « … and … », forfait, undo consenti, PV finaux, formes transformées (audit lot 2)
   // v16 : endStats.firstPlayer = indicateur 0/1 (J2 qui commence n'était jamais « premier »)
   // v15 : préfixe emoji retiré de `player` (« 🏳️ X conceded », « 💚 X gained N life ») → bon camp
                              // v14 : NULLE (winner = 0, « Offer/Claim Draw ») → result.draw, ni victoire ni défaite
@@ -1380,7 +1380,10 @@
       const tss = t.events.map(e => e.ts).filter(v => v != null);
       t.startTs = tss.length ? Math.min.apply(null, tss) : null;
       t.endTs = tss.length ? Math.max.apply(null, tss) : null;
-      t.durationSec = (t.startTs != null && t.endTs != null) ? (t.endTs - t.startTs) : null;
+      // Durée seulement si MESURÉE (≥ 2 horodatages distincts) : un tour d'une
+      // seule action, ou une partie générée depuis un replay (sans TIMESTAMPS),
+      // n'a pas de durée — jamais de « ⏱ 0 s » inventé.
+      t.durationSec = (t.startTs != null && t.endTs != null && t.endTs > t.startTs) ? (t.endTs - t.startTs) : null;
     });
 
     // 6bis) Annulations (undo) : « undid their last action » ANNULE la DERNIÈRE
@@ -1597,7 +1600,7 @@
       const present = lineTs.filter(v => v != null);
       if (present.length) { startTs = Math.min.apply(null, present); endTs = Math.max.apply(null, present); }
     }
-    const durationSec = (startTs != null && endTs != null) ? (endTs - startTs) : null;
+    const durationSec = (startTs != null && endTs != null && endTs > startTs) ? (endTs - startTs) : null;
 
     // 11) Stats de base
     let damageDealt = 0, damageTaken = 0, blocks = 0, pitches = 0;
