@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Talishar Replay Grabber (TEST)
 // @namespace    camille.fab.tools.replay
-// @version      0.2.1
-// @description  TEST — sauvegarde chaque partie terminée en replay Talishar, télécharge le zip officiel, le recompresse dans le navigateur (paquet JSON gzip) et l'envoie à ton compte Fab-replay (code d'appairage du Log Grabber), puis libère l'emplacement de replay créé.
+// @version      0.3.0
+// @description  Envoie chaque partie terminée à ton compte Fab-replay depuis son replay OFFICIEL Talishar (états complets des deux joueurs) : sauvegarde le replay, télécharge le zip, le recompresse (paquet JSON gzip), l'envoie, puis libère l'emplacement créé. Remplace le Log Grabber.
 // @author       ColinCamille
 // @match        *://talishar.net/*
 // @match        *://www.talishar.net/*
@@ -13,7 +13,8 @@
 // ==/UserScript==
 
 /* ============================================================
- * Grabber de REPLAYS (phase de test), indépendant du Log Grabber.
+ * Grabber de REPLAYS — remplace le Log Grabber (décommissionné) : Fab-replay
+ * crée la partie depuis le replay (Edge Function ingest-replay, js/replay2raw.js).
  * ------------------------------------------------------------
  * Talishar range chaque partie terminée dans « Parties récentes » (24 h,
  * compte connecté). Toutes les 90 s (onglet visible), ce script :
@@ -31,6 +32,11 @@
  *   5. supprime UNIQUEMENT le replay qu'il vient de créer
  *      (APIs/DeleteReplay.php). Un replay que tu as sauvegardé toi-même
  *      est téléchargé mais jamais supprimé.
+ * Pendant une partie, il relève aussi dans le store Redux de Talishar le GUID
+ * et le n° de la partie (gameInfo.gameGUID / gameID) + l'heure de début : le
+ * replay ne porte pas le n° → la partie garde son n° Talishar dans Fab-replay.
+ * Appairage : code de compte Fab-replay (clé tlg_sb_token, partagée avec
+ * l'ancien Log Grabber), obtenu en 1 clic (pop-up de l'app) ou collé.
  * Les appels passent par ta session Talishar (comme le site lui-même) :
  * aucune clé API.
  *
@@ -40,7 +46,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '0.2.1';
+  const VERSION = '0.3.0';
   const BUNDLE_FORMAT = 'talishar-replay-bundle';
   const BUNDLE_VERSION = 1;
 
@@ -225,9 +231,67 @@
     } catch (e) { log('⚠ copie locale impossible : ' + e.message); }
   }
 
+  // ---------- Partie en cours : GUID ↔ n° Talishar (store Redux) ----------
+  // Même accès que le Log Grabber : le store est dans les props d'une fibre React.
+  const LS_GAMES = 'fabReplayZip_games';   // {guid: {id, startedAt}} (borné)
+  let reduxStore = null;
+  function findStore() {
+    if (reduxStore) return reduxStore;
+    const root = document.getElementById('root') || document.body;
+    if (!root) return null;
+    for (const node of [root].concat(Array.from(root.querySelectorAll('*')).slice(0, 200))) {
+      const key = Object.keys(node).find(k => k.startsWith('__reactFiber$') || k.startsWith('__reactContainer$'));
+      for (let f = key && node[key], hops = 0; f && hops < 100; f = f.return, hops++) {
+        const st = (f.memoizedProps || f.pendingProps || {}).store;
+        if (st && typeof st.getState === 'function') return (reduxStore = st);
+      }
+    }
+    return null;
+  }
+  function noteCurrentGame() {
+    if (!/\/game\/play\//.test(location.pathname)) return;
+    let gi = null;
+    try { const st = findStore(); gi = st && st.getState().game && st.getState().game.gameInfo; } catch (_) { gi = null; }
+    const guid = gi && String(gi.gameGUID || '').toLowerCase(), id = gi && String(gi.gameID || '');
+    if (!guid || !/^\d+$/.test(id) || id === '0') return;
+    const games = lsGet(LS_GAMES, {});
+    if (games[guid] && games[guid].id === id) return;
+    games[guid] = { id, startedAt: Math.floor(Date.now() / 1000), at: Date.now() };
+    const keys = Object.keys(games).sort((a, b) => games[b].at - games[a].at).slice(0, 40);
+    lsSet(LS_GAMES, Object.fromEntries(keys.map(k => [k, games[k]])));
+  }
+
+  // ---------- Appairage au compte Fab-replay ----------
+  const APP_ORIGIN = 'https://colincamille.github.io';
+  const APP_PAIR_URL = APP_ORIGIN + '/Fab-replay/#pair';
+  function pasteCode() {
+    const code = prompt('Colle le CODE D’APPAIRAGE de ton compte Fab-replay\n(dans l’app, une fois connecté : « 🔗 Connecter le grabber »).', '');
+    if (code && code.trim()) { try { localStorage.setItem('tlg_sb_token', code.trim()); } catch (_) { /* quota */ } log('🔗 compte Fab-replay connecté.'); sweep(true); }
+  }
+  function pair() {
+    let done = false, popup = null;
+    const onMsg = (e) => {
+      if (e.origin !== APP_ORIGIN || !(e.data && e.data.fabPairToken)) return;
+      done = true;
+      try { localStorage.setItem('tlg_sb_token', String(e.data.fabPairToken)); } catch (_) { /* quota */ }
+      window.removeEventListener('message', onMsg);
+      try { popup && popup.close(); } catch (_) { /* fermée */ }
+      log('🔗 compte Fab-replay connecté.');
+      sweep(true);
+    };
+    window.addEventListener('message', onMsg);
+    popup = window.open(APP_PAIR_URL, 'fabPair', 'width=460,height=640');
+    if (!popup) { window.removeEventListener('message', onMsg); return pasteCode(); }   // pop-up bloquée → collage
+    setTimeout(() => {
+      if (done || deviceToken()) return;
+      window.removeEventListener('message', onMsg);
+      if (confirm('Appairage non reçu (fenêtre fermée ou non connecté ?).\n\nOK = coller le code à la main.')) pasteCode();
+    }, 90000);
+  }
+
   // ---------- Envoi à Fab-replay ----------
   const SB_INGEST_REPLAY = 'https://alzldgpopmhxnlxafsrl.supabase.co/functions/v1/ingest-replay';
-  // Même code d'appairage que le Log Grabber (clé tlg_sb_token du localStorage de talishar.net).
+  // Code d'appairage (clé tlg_sb_token du localStorage de talishar.net, reprise de l'ancien Log Grabber).
   const deviceToken = () => { try { return localStorage.getItem('tlg_sb_token') || ''; } catch (_) { return ''; } };
   async function uploadBundle(gz) {
     const r = await fetch(SB_INGEST_REPLAY, {
@@ -241,7 +305,24 @@
   async function sendKept(rec) {
     const j = await uploadBundle(rec.bytes);
     await keepBundle({ ...rec, uploaded: true });
-    log('☁ ' + rec.label + ' : envoyée à Fab-replay' + (j.game_id ? ' (rattachée à ta partie n° ' + j.game_id + ').' : ' (pas encore rattachée à une partie captée).'));
+    log('☁ ' + rec.label + ' : ' + (!j.game_id ? 'replay envoyé, partie non créée (nouvel essai côté serveur).'
+      : j.created ? 'partie ajoutée à Fab-replay' + (/^\d+$/.test(j.game_id) ? ' (n° ' + j.game_id + ').' : '.')
+      : 'partie n° ' + j.game_id + ' mise à jour dans Fab-replay.'));
+  }
+  // Rattrapage serveur des replays déjà envoyés sans partie (une fois par chargement de page).
+  let reprocessed = false;
+  async function reprocessOld() {
+    if (reprocessed || !deviceToken()) return;
+    reprocessed = true;
+    for (let k = 0; k < 10; k++) {
+      const r = await fetch(SB_INGEST_REPLAY + '?reprocess=1', { method: 'POST', headers: { 'x-device-token': deviceToken() } });
+      let j = {};
+      try { j = await r.json(); } catch (_) { /* pas JSON */ }
+      if (!r.ok || !j.ok) { log('⚠ rattrapage des anciens replays impossible (' + (j.error || ('HTTP ' + r.status)) + ').'); return; }
+      const made = (j.processed || []).filter(x => x.created).length;
+      if (made) log('☁ ' + made + ' partie(s) recréée(s) depuis d’anciens replays.');
+      if (!j.remaining) return;
+    }
   }
   // Paquets gardés mais pas encore envoyés (envoi raté, ou capturés par une version sans envoi).
   async function retryPending() {
@@ -284,13 +365,16 @@
     try {
       const zip = await downloadZip(replayNumber);
       const bundle = await buildBundle(await readZip(zip), { endedAt: g.endedAt || null, playerID: g.playerID || null });
+      // N° Talishar et début relevés pendant la partie (le replay n'a que le GUID).
+      const seen = lsGet(LS_GAMES, {})[String((bundle.meta && bundle.meta.gameGUID) || '').toLowerCase()];
+      if (seen) { bundle.talisharGameId = seen.id; bundle.startedAt = seen.startedAt; }
       const gz = await packBundle(bundle);
       const rec = { name: bundleFileName(bundle.meta, g.endedAt), label, bytes: gz, uploaded: false };
       log('✔ ' + label + ' : zip ' + ko(zip.length) + ' → paquet ' + ko(gz.length) + ' (' + Object.keys(bundle.files).length + ' fichiers).');
       await keepBundle(rec);
       if (!deviceToken()) {
         saveLocal(gz, rec.name);
-        log('⬇ ' + label + ' : téléchargée sur ton poste — Log Grabber non appairé à ton compte Fab-replay, rien envoyé.');
+        log('⬇ ' + label + ' : téléchargée sur ton poste — grabber pas encore connecté à ton compte Fab-replay (bouton 🔗 Connecter).');
       } else {
         try { await sendKept(rec); }
         catch (e) { log('⚠ ' + label + ' : envoi à Fab-replay impossible (' + e.message + '), nouvel essai au prochain passage.'); }
@@ -309,6 +393,7 @@
     busy = true;
     try {
       await retryPending();
+      await reprocessOld().catch(e => log('⚠ rattrapage des anciens replays : ' + e.message));
       const rec = await api('GetRecentGames.php');
       if (rec.loggedIn === false) { setStatus('non connecté à Talishar'); return; }
       const done = lsGet(LS_DONE, {});
@@ -330,7 +415,7 @@
     }
   }
 
-  // ---------- Widget (bas droite, pour ne pas gêner le Log Grabber en bas à gauche) ----------
+  // ---------- Widget (bas droite) ----------
   let box = null, statusText = 'démarrage…';
   function setStatus(s) { statusText = s; render(); }
   function render() {
@@ -339,23 +424,25 @@
     box.querySelector('.st').textContent = (paused ? '⏸ en pause — ' : '') + statusText;
     box.querySelector('.lg').textContent = lsGet(LS_LOG, []).slice(-6).join('\n');
     box.querySelector('.pz').textContent = paused ? 'Reprendre' : 'Pause';
+    box.querySelector('.pr').style.display = deviceToken() ? 'none' : '';
   }
   function mount() {
     box = document.createElement('div');
     box.id = 'fab-replay-grabber-test';
     box.style.cssText = 'position:fixed;right:8px;bottom:8px;z-index:2147483647;max-width:340px;font:12px/1.35 system-ui,sans-serif;'
       + 'background:rgba(20,22,28,.92);color:#e8eaef;border:1px solid #3a3f4b;border-radius:6px;padding:6px 8px;';
-    box.innerHTML = '<div style="display:flex;gap:6px;align-items:center;cursor:pointer" class="hd"><b>🎞 Replay Grabber TEST v' + VERSION + '</b>'
+    box.innerHTML = '<div style="display:flex;gap:6px;align-items:center;cursor:pointer" class="hd"><b>🎞 Fab-replay Grabber v' + VERSION + '</b>'
       + '<span style="margin-left:auto;opacity:.7" class="tg">▾</span></div>'
       + '<div class="bd"><div class="st" style="margin:4px 0;opacity:.85"></div>'
       + '<pre class="lg" style="margin:0 0 6px;white-space:pre-wrap;max-height:9em;overflow:auto;font:11px/1.3 ui-monospace,monospace;opacity:.85"></pre>'
-      + '<button class="go">Vérifier maintenant</button> <button class="dl">⬇ Derniers paquets</button> <button class="pz">Pause</button></div>';
+      + '<button class="pr">🔗 Connecter</button> <button class="go">Vérifier maintenant</button> <button class="dl">⬇ Derniers paquets</button> <button class="pz">Pause</button></div>';
     for (const b of box.querySelectorAll('button')) b.style.cssText = 'font:11px system-ui;padding:2px 6px;cursor:pointer';
     box.querySelector('.hd').onclick = () => {
       const bd = box.querySelector('.bd'); const open = bd.style.display !== 'none';
       bd.style.display = open ? 'none' : ''; box.querySelector('.tg').textContent = open ? '▸' : '▾';
     };
     box.querySelector('.go').onclick = () => sweep(true);
+    box.querySelector('.pr').onclick = () => pair();
     box.querySelector('.dl').onclick = () => downloadKept();
     // Talishar met « visibility: hidden » (et bloque les clics) sur ce qui entoure son appli : on force l'affichage et les clics.
     for (const [k, v] of [['visibility', 'visible'], ['display', 'block'], ['opacity', '1'], ['pointer-events', 'auto']]) box.style.setProperty(k, v, 'important');
@@ -374,5 +461,6 @@
   mount();
   setTimeout(() => sweep(false), 5000);
   setInterval(() => sweep(false), SWEEP_MS);
+  setInterval(noteCurrentGame, 5000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sweep(false); });
 })();

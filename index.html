@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chain Replay — Analyseur de parties FaB (Talishar)</title>
-<link rel="stylesheet" href="css/style.css?v=221">
+<link rel="stylesheet" href="css/style.css?v=222">
 </head>
 <body>
 
@@ -138,19 +138,19 @@
 <!-- Modules partagés (ordre important : le parseur d'abord).
      ?v=N = cache-bust : à bumper quand on modifie le CSS ou un module JS,
      pour forcer navigateurs (surtout mobiles) à recharger au lieu du cache. -->
-<script src="talishar-parser.js?v=221"></script>
-<script src="js/images.js?v=221"></script>
-<script src="js/db.js?v=221"></script>
-<script src="js/sync.js?v=221"></script>
-<script src="js/replay.js?v=221"></script>
-<script src="js/boardreplay.js?v=221"></script>
-<script src="js/replaybundle.js?v=221"></script>
-<script src="js/dashboard.js?v=221"></script>
+<script src="talishar-parser.js?v=222"></script>
+<script src="js/images.js?v=222"></script>
+<script src="js/db.js?v=222"></script>
+<script src="js/sync.js?v=222"></script>
+<script src="js/replay.js?v=222"></script>
+<script src="js/boardreplay.js?v=222"></script>
+<script src="js/replaybundle.js?v=222"></script>
+<script src="js/dashboard.js?v=222"></script>
 <!-- Backend Supabase (option C) : login lien magique + parties privées.
      Additif : sans connexion, l'app fonctionne comme avant. -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="js/cloud-config.js?v=221"></script>
-<script src="js/cloud.js?v=221"></script>
+<script src="js/cloud-config.js?v=222"></script>
+<script src="js/cloud.js?v=222"></script>
 
 <script>
 // ============================================================
@@ -583,7 +583,7 @@
     if (u) { cloudBtn.textContent = '🔑 ' + (u.email || 'Connecté'); cloudBtn.title = 'Cliquer pour te déconnecter.'; }
     else { cloudBtn.textContent = '🔑 Se connecter'; cloudBtn.title = 'Recevoir un lien de connexion par email (sans mot de passe).'; }
     // « Connecter le grabber » et « Migrer » : seulement une fois connecté.
-    if (pairBtn) { pairBtn.hidden = !u; pairBtn.title = 'Générer un code à coller dans le grabber (bouton 🔗 Compte) pour envoyer tes parties ici.'; }
+    if (pairBtn) { pairBtn.hidden = !u; pairBtn.title = 'Générer un code à coller dans le grabber de replays (bouton 🔗 Connecter) pour envoyer tes parties ici.'; }
     if (migrateBtn) { migrateBtn.hidden = !u; migrateBtn.title = 'Envoyer une fois tes parties déjà présentes sur cet appareil vers ton compte.'; }
     if (deleteAcctBtn) { deleteAcctBtn.hidden = !u; deleteAcctBtn.title = 'RGPD : effacer définitivement ton compte et toutes tes parties du serveur.'; }
   }
@@ -619,7 +619,7 @@
       format: (e.record && e.record.format) || null,
       captured_at: (e.record && e.record.source && e.record.source.capturedAt) || e.capturedAt || null,
           meta: (e.tags && e.tags.length) || e.favorite || e.metaUpdatedAt ? { tags: e.tags || [], favorite: !!e.favorite, metaUpdatedAt: e.metaUpdatedAt || null } : null
-    })).filter(g => g.raw && /^\d+$/.test(String(g.game_id || '')));
+    })).filter(g => g.raw && window.Cloud.isCloudGameId(g.game_id));
     if (!list.length) { alert('Aucune partie migrable sur cet appareil (il faut le log brut + un id numérique).'); return; }
     if (!confirm('Envoyer ' + list.length + ' partie(s) de cet appareil vers ton compte ?\n(Sans doublon : une partie déjà présente sera simplement mise à jour.)')) return;
     migrateBtn.disabled = true;
@@ -638,8 +638,8 @@
     if (!window.Cloud || !window.Cloud.getUser()) { alert('Connecte-toi d’abord (🔑 Se connecter).'); return; }
     try {
       const { token } = await window.Cloud.createPairing('grabber');
-      window.prompt('Code d’appairage du grabber.\n\nCopie-le, puis dans le grabber (sur Talishar) : bouton « 🔗 Compte » → colle ce code.', token);
-      libHint.textContent = 'Code d’appairage généré — colle-le dans le grabber (🔗 Compte).';
+      window.prompt('Code d’appairage du grabber.\n\nCopie-le, puis dans le grabber de replays (sur Talishar) : bouton « 🔗 Connecter » → colle ce code.', token);
+      libHint.textContent = 'Code d’appairage généré — colle-le dans le grabber de replays (🔗 Connecter).';
     } catch (e) { console.error(e); alert('Génération du code impossible : ' + (e.message || e)); }
   });
 
@@ -736,12 +736,12 @@
         try { if (await window.FabDB.applyCloudMeta(gid, r.meta)) metaChanged++; } catch (e) { console.error(e); }
       }
     }
-    // Réconciliation des suppressions : une partie locale à id numérique (donc
+    // Réconciliation des suppressions : une partie locale à id du compte (n° ou GUID,
     // issue du compte) qui n'est PLUS dans le compte a été supprimée ailleurs →
     // on la retire ici aussi (sans pierre tombale → réversible si re-ajoutée).
     for (const e of local) {
       const gid = String(e.gameId);
-      if (/^\d+$/.test(gid) && !cloudIds.has(gid)) {
+      if (window.Cloud.isCloudGameId(gid) && !cloudIds.has(gid)) {
         try { await window.FabDB.dropGame(gid); removed++; } catch (err) { console.error(err); }
       }
     }

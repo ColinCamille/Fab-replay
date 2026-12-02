@@ -3208,6 +3208,90 @@ eq((rbT2.state.oppHandCards || []).map(c => c.nm).join(','), 'A', 'Table : main 
 const rbNo = BR.buildTimeline(Object.assign({}, rbGame, { replay: { byTurn: { 'me#1': { mainSide: 'me', opp: { hand: [], arsenal: [] } }, 'opp#2': { mainSide: 'opp', opp: { hand: [], arsenal: [] } } } } }));
 eq(rbNo.steps[0].state.oppHandCards, null, 'Table : pas d\'état pour ce camp/tour → main inconnue (dos de carte)');
 
+// ---------- Replay → log brut au format du Log Grabber (js/replay2raw.js) ----------
+console.log('Replay → raw —');
+const R2 = require('../js/replay2raw.js');
+function r2State(o, extra) {
+  const L = new Array(95).fill('');
+  const ch = ids => ids.map(id => [id, 2, 0, 0, 0, 1, 0, 0, 0, 2, '-', 'u1', 'UP', 0, 0, '-'].join(' ')).join(' ');
+  L[0] = o.life || '20 20';
+  L[1] = (o.p1Hand || []).join(' '); L[2] = 'd_red d_red d_red'; L[3] = ch(o.p1Char || ['bravo']);
+  L[5] = (o.p1Ars || []).map(id => [id, 'DOWN', 1, 0, 0, 'u9', 0].join(' ')).join(' ');
+  L[19] = (o.p2Hand || []).join(' '); L[20] = 'e_red e_red'; L[21] = ch(o.p2Char || ['arakni']);
+  L[23] = (o.p2Ars || []).map(id => [id, 'DOWN', 1, 0, 0, 'u8', 0].join(' ')).join(' ');
+  L[38] = '0'; L[39] = '1'; L[40] = String(o.main || 1); L[41] = String(o.turn || 1); L[54] = String(o.main || 1); L[56] = '0'; L[61] = '1';
+  Object.assign(L, extra || {});
+  return L.join('\r\n');
+}
+const r2cl = (id, n) => '<span onmouseover="ShowDetail(event,\'./x/' + id + '.webp\')">' + n + '</span>';
+const r2Log = [
+  "<span style='color:<PLAYER1COLOR>;'>Player 1 will go first.</span>",
+  '[[TURN_START:1:1]]',
+  "<span style='color:<PLAYER1COLOR>;'>Player 1 played " + r2cl('snatch_red', 'Snatch') + '</span>',
+  'Player 2 is about to take 4 damage from ' + r2cl('snatch_red', 'Snatch'),
+  'Player 2 took 4 damage',
+  'Player 1 passed priority. Attempting to end turn.',
+  '[[TURN_START:1:2]]',
+  "<span style='color:<PLAYER2COLOR>;'>Player 2 played " + r2cl('sink_below_blue', 'Sink Below') + '</span>',
+  'Player 2 passed priority. Attempting to end turn.',
+  '[[TURN_START:2:1]]',
+  'Player 2 conceded the game.',
+  "<span style='color:<PLAYER1COLOR>;'>Player 1 (Camille) won! 🎉</span>"
+].join('\r\n');
+const r2ts1 = new Array(30).fill(0); r2ts1[15] = 4; r2ts1[16] = 4; r2ts1[17] = 1;
+const r2ts2 = new Array(30).fill(0); r2ts2[15 + 3] = 1; r2ts2[15 + 4] = 1;
+const r2Final = r2State({ life: '20 16', turn: 2 }, {
+  14: 'snatch_red 1 0 0 1 0 0 0 0 0 sink_below_blue 0 0 1 0 0 0 0 0 0', 15: r2ts1.join(' '),
+  32: 'sink_below_blue 1 0 0 0 0 0 0 0 0', 33: r2ts2.join(' '), 38: '1', 61: '2',
+  80: '{"0":20,"1":20}', 81: '{"0":20,"1":16}', 85: '2', 86: '1'
+});
+const r2Bundle = {
+  format: 'talishar-replay-bundle', version: 1, playerID: 1, endedAt: 1790000000,
+  meta: { gameGUID: '1B9A7E5C-1111-2222-3333-444455556666', format: 'cc', p1HeroCardId: 'bravo', p2HeroCardId: 'arakni',
+    p1HeroName: 'Bravo', p2HeroName: 'Arakni', p1DisplayName: 'Camille', p2DisplayName: 'Bob' },
+  files: {
+    'replayLog.txt': r2Log, 'origGamestate.txt': r2State({}), 'commandfile.txt': '',
+    'turn_1-1_Gamestate.txt': r2State({ p1Hand: ['snatch_red', 'sink_below_blue'], p2Ars: ['art_of_war_yellow'] }),
+    'turn_2-1_Gamestate.txt': r2State({ main: 2, life: '20 16', p1Hand: ['sink_below_blue'], p1Ars: ['x_blue'] }),
+    'turn_1-2_Gamestate.txt': r2State({ turn: 2, life: '20 16' }),
+    'replayState_1.txt': r2State({}), 'replayState_9.txt': r2Final
+  }
+};
+const r2 = R2.convert(r2Bundle, { gameId: '3100000', startedAt: 1789999000 });
+eq(r2.game_id, '3100000', 'replay→raw : n° Talishar relevé par le grabber = clé');
+eq(r2.my_hero, 'Bravo (bravo)', 'replay→raw : my_hero au format « Nom (id) »');
+eq(r2.captured_at, new Date(1789999000 * 1000).toISOString(), 'replay→raw : captured_at = début de partie');
+assert(R2.isGenerated(r2.raw), 'replay→raw : raw marqué comme généré (remplaçable)');
+assert(!R2.isGenerated(fs.readFileSync(path.join(__dirname, 'fixture-sample.txt'), 'utf8')), 'replay→raw : journal du Log Grabber non marqué');
+assert(r2.raw.includes("Arakni's turn 1 has begun."), 'replay→raw : marqueur de tour traduit');
+assert(r2.raw.includes('[Bravo #1] Snatch (snatch_red), Sink Below (sink_below_blue)'), 'replay→raw : ma main par tour, avec impression');
+assert(r2.raw.includes('#128ee5') && !r2.raw.includes('<PLAYER1COLOR>'), 'replay→raw : couleurs résolues de mon point de vue');
+eq(R2.convert(r2Bundle).game_id, '1b9a7e5c-1111-2222-3333-444455556666', 'replay→raw : sans n° → GUID (minuscules)');
+const r2Rec = Parser.parse(r2.raw);
+eq(r2Rec.health.ok, true, 'replay→raw : parseur sans alerte');
+eq(r2Rec.result.iWon, true, 'replay→raw : victoire');
+eq(r2Rec.turns.filter(t => t.player === 'Arakni').length, 1, 'replay→raw : tours adverses découpés');
+eq(r2Rec.endStats.me.won, true, 'replay→raw : END GAME STATS reconstitué (vainqueur)');
+eq(r2Rec.endStats.me.firstPlayer, true, 'replay→raw : premier joueur');
+const r2Snatch = r2Rec.endStats.me.cards.find(c => c.name === 'Snatch');
+eq(r2Snatch && r2Snatch.played, 1, 'replay→raw : stats par carte (CardStats, nom du journal)');
+eq(r2Snatch && r2Snatch.timesHit, 1, 'replay→raw : touches par carte');
+eq(r2Rec.endStats.me.cards.find(c => c.name === 'Sink Below').pitched, 1, 'replay→raw : cartes pitchées');
+eq(r2Rec.endStats.me.turns.map(t => t.dealt).join(','), '4', 'replay→raw : TurnStats → turnResults (tour 0 écarté)');
+eq(r2Rec.endStats.opp.won, false, 'replay→raw : stats adverses');
+const r2Es = R2.endStats(r2Bundle);
+eq(r2Es.byPlayer[1].turnResults.turn_1.lifeAtTurnEnd, 20, 'replay→raw : PV en fin de tour (LifeHistory)');
+eq(r2Es.byPlayer[2].turnResults.turn_1.damageTaken, 4, 'replay→raw : dégâts subis = dégâts infligés par l\'autre');
+const r2Draw = JSON.parse(JSON.stringify(r2Bundle));
+r2Draw.files['replayState_9.txt'] = r2Final.split('\r\n').map((l, i) => i === 38 ? '0' : l).join('\r\n');
+eq(R2.endStats(r2Draw).byPlayer[1].winner, 0, 'replay→raw : partie terminée sans vainqueur = nulle');
+eq(Parser.parse(R2.convert(r2Draw, { gameId: '1' }).raw).endStats.me.draw, true, 'replay→raw : nulle reconnue par le parseur');
+const r2Mirror = JSON.parse(JSON.stringify(r2Bundle));
+r2Mirror.meta.p2HeroCardId = 'bravo'; r2Mirror.meta.p2HeroName = 'Bravo';
+assert(R2.convert(r2Mirror).raw.includes("Bob's turn 1 has begun."), 'replay→raw : miroir → pseudos');
+let r2Err = null; try { R2.convert(Object.assign({}, r2Bundle, { playerID: null, meta: {} })); } catch (e) { r2Err = e; }
+assert(r2Err, 'replay→raw : place inconnue → refus (pas de camp inventé)');
+
 // ---------- Bilan ----------
 replayGrabberTests().catch(e => { failed++; console.error('  ✗ replay grabber : ' + e.stack); }).then(() => {
   console.log('\n' + passed + ' assertions OK, ' + failed + ' échec(s).');

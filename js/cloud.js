@@ -191,7 +191,7 @@
         captured_at: g.captured_at || null,
         meta: g.meta || null   // tags/favori si présents (migration/import)
       }))
-      .filter(r => r.raw && /^\d+$/.test(r.game_id));   // ids non numériques ignorés
+      .filter(r => r.raw && isCloudGameId(r.game_id));   // ids d'import local ignorés
     let done = 0;
     const CHUNK = 20;
     for (let i = 0; i < rows.length; i += CHUNK) {
@@ -327,6 +327,12 @@
       rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error);
     });
   }
+  // Id de partie du compte : n° Talishar, ou GUID quand la partie a été créée
+  // depuis son replay sans n° connu (ingest-replay, cf. js/replay2raw.js).
+  function isCloudGameId(id) {
+    return /^(\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|h[0-9a-f]{32})$/.test(String(id || ''));
+  }
+
   async function replayCache(guid, bytes) {
     try {
       const db = await replayDb();
@@ -376,7 +382,7 @@
   }
 
   root.Cloud = {
-    available, init, onChange, getUser, signIn, signOut, fetchGames, replayForGame, loadReplayBundle, fetchGamesIndex, fetchGamesRaw, updateMeta, updateRaw, createPairing, uploadGames, deleteGame, deleteGames, deleteAccount,
+    available, init, onChange, getUser, signIn, signOut, fetchGames, replayForGame, loadReplayBundle, isCloudGameId, fetchGamesIndex, fetchGamesRaw, updateMeta, updateRaw, createPairing, uploadGames, deleteGame, deleteGames, deleteAccount,
     // Amis
     myProfile, setDisplayName, sendFriendRequest, respondRequest, removeFriend, listFriends, pendingRequests, fetchFriendGames
   };

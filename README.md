@@ -30,28 +30,27 @@ Un petit script (« grabber ») lit tes parties sur Talishar. Installe-en **un s
 - *iPhone : non garanti (les userscripts sont difficiles sur iOS).*
 
 ### 3) Installer le grabber (un clic)
-1. Ouvre **https://raw.githubusercontent.com/ColinCamille/Fab-replay/main/talishar-log-grabber.user.js**
+1. Ouvre **https://raw.githubusercontent.com/ColinCamille/Fab-replay/main/talishar-replay-grabber.user.js**
 2. Ton gestionnaire propose **Installer** → confirme. *(Il se met à jour tout seul ensuite.)*
+3. Si tu avais l'ancien **Talishar Log Grabber** : désinstalle-le (il est remplacé ; ton appairage est conservé).
 
 ### 4) Connecter le grabber à ton compte (une fois, en 1 clic)
-1. Assure-toi d'être **connecté dans l'app** (même navigateur).
-2. Ouvre une **partie sur Talishar** → widget **📜 Log Grabber** (en bas à gauche) → clique **🔗 Compte**.
-3. Une petite fenêtre de l'app s'ouvre, se connecte **toute seule** et se ferme (« Compte connecté ✔ »). **Rien à copier.**
+1. Assure-toi d'être **connecté dans l'app** (même navigateur) et **connecté à Talishar** (les replays sont liés à ton compte Talishar).
+2. Sur Talishar, widget **🎞 Fab-replay Grabber** (en bas à droite) → clique **🔗 Connecter**.
+3. Une petite fenêtre de l'app s'ouvre, se connecte **toute seule** et se ferme. **Rien à copier.**
 
 > Si la fenêtre est bloquée (bloqueur de pop-up) : autorise-la et réessaie, ou
-> clique **🔗 Connecter le grabber** dans l'app pour obtenir un **code** à coller
-> manuellement (bouton **⚙** du grabber).
+> clique **🔗 Connecter le grabber** dans l'app pour obtenir un **code** à coller.
 
 ### 5) Jouer et consulter
-1. **Joue** normalement.
-2. À la fin, **ouvre le « Game Summary »** (récap de fin) — 💡 clique aussi pour voir **les stats de l'adversaire** (capte les deux camps). Ta partie **part toute seule** dans ton compte.
-3. Reviens sur l'app → onglet **🗒 Historique** → clique une partie : **⚔ Déroulé** (tour par tour) et **🎴 Table** (le plateau). Sur PC, **survole une carte** pour l'agrandir.
+1. **Joue** normalement (garde l'onglet Talishar ouvert pendant la partie : le grabber y note son numéro).
+2. Après la partie, le grabber sauvegarde le **replay officiel Talishar** (un emplacement de replay libre est nécessaire ; il le libère aussitôt), l'envoie, et ta partie apparaît dans ton compte en ~1-2 min.
+3. Reviens sur l'app → onglet **🗒 Historique** → clique une partie : **⚔ Déroulé** (tour par tour) et **🎴 Table** (le plateau, avec la main et l'arsenal adverses réels). Sur PC, **survole une carte** pour l'agrandir.
 
 ### En cas de pépin
 - **Le lien de connexion n'arrive pas** → vérifie les spams ; réessaie dans 1-2 min (limite d'envoi email).
-- **La partie ne remonte pas** → tu n'as pas ouvert le **Game Summary** (c'est ce qui déclenche l'envoi). Tu peux forcer avec **🔗 Compte** dans le widget.
-- **« Partie sans id — envoi ignoré »** → page sans partie en cours ; ouvre `talishar.net/game/play/<numéro>` puis réessaie.
-- **Version du grabber** : affichée dans le widget (**📜 Log Grabber vX.Y.Z**) ; il s'actualise seul, ou force via le menu de l'extension → « Rechercher des mises à jour ».
+- **La partie ne remonte pas** → widget : « emplacements de replay pleins » = libère un replay sur Talishar ; sinon **Vérifier maintenant**. Le grabber ne traite que les parties récentes de ton compte Talishar (24 h).
+- **Version du grabber** : affichée dans le widget (**🎞 Fab-replay Grabber vX.Y.Z**) ; il s'actualise seul, ou force via le menu de l'extension → « Rechercher des mises à jour ».
 
 ### C'est privé
 Tes parties ne sont visibles **que par toi** (via ton compte). Rien n'est public. Tu peux tout effacer d'un clic : **🗑 Supprimer mon compte** (dans l'app).
@@ -68,21 +67,22 @@ Tes parties ne sont visibles **que par toi** (via ton compte). Rien n'est public
 | `js/db.js` | Couche **IndexedDB** (base `fab`, store `games`, clé = `gameId`) + export/import `.json`. |
 | `js/cloud.js` | **Backend Supabase** : login lien magique, lecture/écriture des parties (RLS), appairage grabber, migration, suppression RGPD. |
 | `js/cloud-config.js` | URL du projet Supabase + clé **publishable** (publiques). |
-| `supabase/functions/` | Edge Functions : **`ingest`** (réception grabber) et **`delete-account`** (RGPD). |
+| `supabase/functions/` | Edge Functions : **`ingest-replay`** (réception des replays : crée la partie), **`ingest`** (ancien Log Grabber), **`game-read`**, **`delete-account`** (RGPD). |
 | `js/sync.js` | Synchro GitHub — **héritage désactivé** (`LEGACY_GITHUB=false`), remplacé par Supabase. |
 | `data/` | Anciens fichiers de synchro GitHub (vidés) — plus utilisés dans le modèle Supabase. |
 | `js/replay.js` | **Replay** d'une partie (onglet **Déroulé**, extrait du standalone, comportement identique). |
 | `js/boardreplay.js` | Vue **Table** (« tapis miroir ») : rejoue le combat sur un plateau, tour par tour. |
 | `js/dashboard.js` | **Agrégations** multi-parties + rendu (cœur pur testable en Node). |
 | `css/style.css` | Styles (mobile-first). |
-| `talishar-log-grabber.user.js` | **Grabber** (userscript Tampermonkey/Violentmonkey) — envoie la partie dans **ton compte Supabase** (auto-update). |
+| `talishar-replay-grabber.user.js` | **Grabber** (userscript Tampermonkey/Violentmonkey) — envoie le replay officiel de chaque partie dans **ton compte Supabase** (auto-update). |
+| `js/replay2raw.js` | Replay officiel → log brut au format historique (pur, partagé app/Edge Function). |
+| `talishar-log-grabber.user.js` | Ancien grabber — **décommissionné** (v2.0.0 : ne capte plus rien). |
 
 ## Utilisation
 
-1. **Capturer** : installer le userscript `talishar-log-grabber.user.js`, jouer,
-   ouvrir le **Game Summary** en fin de partie (capte les stats officielles) → la
-   partie part **automatiquement dans ton compte** (bouton `🔗 Compte` /
-   `Alt+Shift+S` pour un envoi manuel ; `Alt+Shift+D` pour un export `.txt`).
+1. **Capturer** : installer le userscript `talishar-replay-grabber.user.js`, jouer →
+   après la partie, son replay officiel Talishar part **automatiquement dans ton
+   compte**, qui en tire la partie (journal, mains des deux camps, stats officielles).
 2. **Importer** : ouvrir le site, déposer **un ou plusieurs** `.txt`.
    - 1 fichier → ouvre directement le **replay**.
    - N fichiers → alimente le **tableau de bord**.
