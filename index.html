@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chain Replay — Analyseur de parties FaB (Talishar)</title>
-<link rel="stylesheet" href="css/style.css?v=228">
+<link rel="stylesheet" href="css/style.css?v=229">
 </head>
 <body>
 
@@ -28,9 +28,9 @@
   <!-- ====================== MODE DASHBOARD ====================== -->
   <section id="dashboardView" class="view active">
     <div class="dash-empty" id="dashEmpty" style="display:none">
-      Aucune partie en mémoire pour l'instant.<br>
-      Utilise <strong>⤒ Importer un log</strong> en bas de page pour ajouter un ou plusieurs <strong>.txt</strong>.<br>
-      <span style="font-size:.8rem">Les parties sont mémorisées entre les sessions (IndexedDB).</span>
+      Aucune partie pour l'instant.<br>
+      Le <strong>grabber de replays</strong> (sur Talishar) envoie tes parties toutes seules une fois connecté à ton compte.<br>
+      <span style="font-size:.8rem">Tu peux aussi importer un log .txt à la main (⤒ Importer un log, en bas de page).</span>
     </div>
 
     <!-- Le tableau de bord (carrousel héros, filtres, onglets, sections) est
@@ -112,16 +112,16 @@
 <!-- Outils (rarement utilisés) regroupés en bas de page : import manuel + synchro + sauvegarde. -->
 <section class="tools" id="toolsBar">
   <div class="tools-row">
-    <button class="lib-btn" id="importToggle" aria-expanded="false" aria-controls="importPanel" title="Importer un log .txt à la main (les parties arrivent normalement toutes seules)">⤒ Importer un log</button>
+    <button class="lib-btn" id="importToggle" aria-expanded="false" aria-controls="importPanel" title="Importer un log .txt à la main (les parties arrivent normalement toutes seules via le grabber de replays)">⤒ Importer un log</button>
     <button class="lib-btn" id="cloudBtn" hidden>🔑 Mon compte</button>
     <button class="lib-btn" id="pairBtn" hidden>🔗 Connecter le grabber</button>
     <button class="lib-btn" id="migrateBtn" hidden>⤴ Migrer vers le compte</button>
     <button class="lib-btn" id="deleteAcctBtn" hidden>🗑 Supprimer mon compte</button>
     <button class="lib-btn" id="syncBtn">☁ Synchro GitHub</button>
-    <button class="lib-btn" id="exportBtn">⤓ Exporter la bibliothèque</button>
-    <button class="lib-btn" id="importBtn">⤒ Importer une sauvegarde</button>
+    <button class="lib-btn" id="exportBtn" title="Télécharger une copie de secours (.json) des parties de cet appareil">⤓ Sauvegarde locale (.json)</button>
+    <button class="lib-btn" id="importBtn" title="Recharger une sauvegarde .json sur cet appareil (les doublons sont fusionnés)">⤒ Restaurer une sauvegarde</button>
     <input type="file" id="importInput" accept=".json,application/json" hidden>
-    <span class="lib-hint" id="libHint">Transfère tes parties d'un appareil à l'autre via un fichier <strong>.json</strong>.</span>
+    <span class="lib-hint" id="libHint">Connecté à ton compte, tes parties sont sur tous tes appareils ; la sauvegarde <strong>.json</strong> est une copie de secours locale.</span>
   </div>
   <div class="import-panel" id="importPanel" hidden>
     <div class="dropzone" id="dropzone">
@@ -138,20 +138,20 @@
 <!-- Modules partagés (ordre important : le parseur d'abord).
      ?v=N = cache-bust : à bumper quand on modifie le CSS ou un module JS,
      pour forcer navigateurs (surtout mobiles) à recharger au lieu du cache. -->
-<script src="talishar-parser.js?v=228"></script>
-<script src="js/images.js?v=228"></script>
-<script src="js/db.js?v=228"></script>
-<script src="js/sync.js?v=228"></script>
-<script src="js/replay.js?v=228"></script>
-<script src="js/boardreplay.js?v=228"></script>
-<script src="js/replaybundle.js?v=228"></script>
-<script src="js/replay2raw.js?v=228"></script>
-<script src="js/dashboard.js?v=228"></script>
+<script src="talishar-parser.js?v=229"></script>
+<script src="js/images.js?v=229"></script>
+<script src="js/db.js?v=229"></script>
+<script src="js/sync.js?v=229"></script>
+<script src="js/replay.js?v=229"></script>
+<script src="js/boardreplay.js?v=229"></script>
+<script src="js/replaybundle.js?v=229"></script>
+<script src="js/replay2raw.js?v=229"></script>
+<script src="js/dashboard.js?v=229"></script>
 <!-- Backend Supabase (option C) : login lien magique + parties privées.
      Additif : sans connexion, l'app fonctionne comme avant. -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="js/cloud-config.js?v=228"></script>
-<script src="js/cloud.js?v=228"></script>
+<script src="js/cloud-config.js?v=229"></script>
+<script src="js/cloud.js?v=229"></script>
 
 <script>
 // ============================================================
@@ -191,6 +191,9 @@
 
   // ---------- Routeur ----------
   function showView(name) {
+    // Hors replay : la lecture automatique de la Table s'arrête (sinon son
+    // minuteur tourne en arrière-plan).
+    if (name !== 'replay' && window.BoardReplay && window.BoardReplay.stop) window.BoardReplay.stop($('#boardReplay'));
     $('#dashboardView').classList.toggle('active', name === 'dashboard');
     $('#replayView').classList.toggle('active', name === 'replay');
     window.scrollTo(0, 0);
@@ -217,6 +220,11 @@
         + 'Clique <strong>🔑 Se connecter</strong> en bas de page (lien magique par email, sans mot de passe) '
         + 'pour retrouver tes parties, puis <strong>🔗 Connecter le grabber</strong> pour qu’elles arrivent toutes seules.<br>'
         + '<span style="font-size:.8rem">Tes parties sont privées : toi seul les vois.</span>';
+    } else if (!hasGames && window.Cloud && window.Cloud.getUser && window.Cloud.getUser()) {
+      dashEmpty.innerHTML = 'Connecté ✔ — aucune partie dans ton compte pour l’instant.<br>'
+        + 'Installe le <strong>grabber de replays</strong> sur Talishar, puis <strong>🔗 Connecter le grabber</strong> (en bas de page) : '
+        + 'tes parties terminées arriveront toutes seules.<br>'
+        + '<span style="font-size:.8rem">Tu peux aussi importer un log .txt à la main (⤒ Importer un log).</span>';
     }
     if (hasGames) {
       window.Dashboard.mount({ entries, onOpen: openGame, onDelete: deleteGame, onDeleteMany: deleteGames, onMeta: updateMeta });
@@ -252,6 +260,7 @@
     // Onglet Table : on élargit le bandeau + les onglets pour s'aligner sur le
     // plateau (pleine largeur sur desktop) ; sinon on garde la colonne étroite.
     const sb = $('#scoreboard'); if (sb) sb.classList.toggle('sb-wide', name === 'table');
+    if (name !== 'table' && window.BoardReplay && window.BoardReplay.stop) window.BoardReplay.stop($('#boardReplay'));
     // La table est reconstruite paresseusement à la première ouverture (par partie).
     if (name === 'table' && window.BoardReplay && window.Replay && window.Replay.getGame) {
       const g = window.Replay.getGame();
@@ -264,7 +273,15 @@
   // Log brut de la partie ouverte (bouton « ⬇ Log brut »). Il n'est PLUS chargé
   // avec l'entrée (il pèse des Mo) : on le relit à la demande, au clic.
   let _openRaw = null, _openId = null, _openHasRaw = false;
-  function openGame(entry) {
+  // Parties ouvertes pendant la session (id → entrée) : le bouton « Suivant » du
+  // navigateur rouvre une partie sans relire la base (et marche pour un ami,
+  // dont les parties ne sont pas en IndexedDB).
+  const _openedEntries = new Map();
+  // Historique du navigateur : ouvrir une partie AJOUTE une entrée (#game=…) →
+  // le bouton/geste Retour revient au tableau de bord au lieu de quitter le site.
+  // `fromHistory` : appel depuis popstate (l'entrée existe déjà).
+  function openGame(entry, fromHistory) {
+    _openedEntries.set(String(entry.gameId), entry);
     _openRaw = entry.raw || null; _openId = entry.gameId || null;
     _openHasRaw = !!(_openRaw || entry.hasRaw);
     const dl = $('#dlRaw'); if (dl) dl.style.display = _openHasRaw ? '' : 'none';
@@ -272,9 +289,28 @@
     setReplayTab('table');   // vue Table par défaut (rejeu sur plateau)
     attachReplay(entry);
     showView('replay');
-    if (history.replaceState) history.replaceState(null, '', '#game=' + encodeURIComponent(entry.gameId));
-    else location.hash = 'game=' + encodeURIComponent(entry.gameId);
+    if (fromHistory) return;
+    const hash = '#game=' + encodeURIComponent(entry.gameId);
+    if (location.hash === hash && !(history.state && history.state.game)) {
+      // Lien profond : on glisse le tableau de bord SOUS la partie → Retour y mène.
+      history.replaceState(null, '', location.pathname + location.search);
+      history.pushState({ game: String(entry.gameId), pushed: true }, '', hash);
+    } else if (history.state && history.state.game) history.replaceState({ game: String(entry.gameId), pushed: true }, '', hash);   // partie → partie : une seule entrée
+    else history.pushState({ game: String(entry.gameId), pushed: true }, '', hash);
   }
+  function leaveReplay() {
+    if (window.Dashboard && window.Dashboard.restoreTheme) window.Dashboard.restoreTheme();
+    showView('dashboard');
+  }
+  window.addEventListener('popstate', async () => {
+    const m = location.hash.match(/game=([^&]+)/);
+    if (!m) { leaveReplay(); return; }
+    const id = decodeURIComponent(m[1]);
+    let entry = _openedEntries.get(id);
+    if (!entry && !_friendCtx) { try { entry = await window.FabDB.getEntry(id); } catch (e) { console.error(e); } }
+    if (entry) openGame(entry, true);
+    else { history.replaceState(null, '', location.pathname + location.search); leaveReplay(); }
+  });
   // Replay officiel Talishar (grabber de replays) : si la partie ouverte est À MOI
   // et qu'un replay y est rattaché, on le charge en arrière-plan et on l'attache au
   // record (record.replay, non persisté) → la Table montre main et arsenal adverses
@@ -342,13 +378,37 @@
   }
 
   $('#backToDash').addEventListener('click', () => {
-    if (history.replaceState) history.replaceState(null, '', location.pathname + location.search);
-    if (window.Dashboard && window.Dashboard.restoreTheme) window.Dashboard.restoreTheme();
-    showView('dashboard');
+    // Entrée ajoutée par openGame → on la dépile (même effet que le bouton
+    // Retour du navigateur). Lien profond (#game= à l'ouverture) → on nettoie.
+    if (history.state && history.state.pushed) { history.back(); return; }
+    history.replaceState(null, '', location.pathname + location.search);
+    leaveReplay();
   });
 
   // ---------- Export / Import de la bibliothèque (sauvegarde multi-appareils) ----------
   const exportBtn = $('#exportBtn'), importBtn = $('#importBtn'), importInput = $('#importInput'), libHint = $('#libHint');
+
+  // Messages d'état (suppression, import, synchro du compte, progression,
+  // appairage…) : ils s'écrivent dans #libHint, en bas de page — invisible sur
+  // le tableau de bord PC (masqué) et hors écran ailleurs. Quand #libHint n'est
+  // pas visible à l'écran, chaque nouveau message est AUSSI affiché en toast.
+  (function mirrorHintToToast() {
+    if (!libHint || typeof MutationObserver !== 'function') return;
+    let last = libHint.textContent;
+    const onScreen = el => {
+      if (!el.offsetParent || getComputedStyle(el).display === 'none') return false;
+      const r = el.getBoundingClientRect();
+      return r.bottom > 0 && r.top < window.innerHeight;
+    };
+    new MutationObserver(() => {
+      const msg = (libHint.textContent || '').trim();
+      if (msg === last) return; last = msg;
+      if (!window.Dashboard || !window.Dashboard.toast) return;
+      if (!msg) { window.Dashboard.toast(''); return; }
+      if (onScreen(libHint)) return;
+      window.Dashboard.toast(msg, Math.max(3000, Math.min(8000, msg.length * 70)));
+    }).observe(libHint, { childList: true, characterData: true, subtree: true });
+  })();
 
   function downloadJson(filename, obj) {
     const blob = new Blob([JSON.stringify(obj)], { type: 'application/json' });
@@ -478,10 +538,10 @@
   }
 
   async function importTexts(texts) {
-    let imported = 0, errors = 0, lastEntry = null;
+    let imported = 0, errors = 0, empty = 0, lastEntry = null;
     const importedIds = [];
     for (const text of texts) {
-      if (!text || !text.trim()) continue;
+      if (!text || !text.trim()) { empty++; continue; }
       let rec;
       try { rec = window.TalisharParser.parse(text); }
       catch (e) { console.error(e); errors++; continue; }
@@ -490,7 +550,7 @@
       try {
         const id = await window.FabDB.putGame(rec, text);
         window.FabDB.unmarkDeleted(id);   // réimport volontaire → lève une éventuelle suppression
-        lastEntry = { gameId: id, record: rec };
+        lastEntry = { gameId: id, record: rec, raw: text };   // raw → bouton « ⬇ Log brut » dispo tout de suite
         importedIds.push(id);
         imported++;
       } catch (e) { console.error(e); errors++; }
@@ -538,7 +598,8 @@
     if (imported === 1 && lastEntry) openGame(lastEntry);
     else showView('dashboard');
 
-    if (errors) alert(errors + ' fichier(s) non importé(s) (log incomplet ou illisible). ' + imported + ' importé(s).');
+    if (errors || empty) alert((errors ? errors + ' fichier(s) non importé(s) (log incomplet ou illisible). ' : '')
+      + (empty ? empty + ' fichier(s) vide(s) ignoré(s). ' : '') + imported + ' importé(s).');
   }
 
   analyzeBtn.addEventListener('click', async () => {
@@ -993,8 +1054,10 @@
   });
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
+    // Échap ferme seulement le menu. Il ne quitte PAS la vue ami : Échap sert
+    // aussi à fermer un zoom, l'éditeur de tags, le plein écran… et ramenait
+    // alors à tes parties par surprise (bouton « ← revenir aux miennes »).
     if (friendMenu && !friendMenu.hidden) closeFriendMenu();
-    else if (_friendCtx) backToMine();
   });
 
   // Transforme les lignes cloud (raw) en entrées prêtes pour le dashboard.
@@ -1112,8 +1175,13 @@
     const m = location.hash.match(/game=([^&]+)/);
     if (m) {
       const id = decodeURIComponent(m[1]);
-      const entry = await window.FabDB.getEntry(id);
-      if (entry) { openGame(entry); return; }
+      let entry = null;
+      try { entry = await window.FabDB.getEntry(id); } catch (e) { console.error(e); }
+      if (entry && entry.record) { openGame(entry); return; }
+      // Lien vers une partie absente (supprimée, autre compte, id mal formé) :
+      // on le dit au lieu d'ouvrir le tableau de bord sans explication.
+      history.replaceState(null, '', location.pathname + location.search);
+      libHint.textContent = 'Partie « ' + id + ' » introuvable dans ta bibliothèque — retour au tableau de bord.';
     }
     if (!_pairMode) showView('dashboard');
   })();
