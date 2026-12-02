@@ -3250,7 +3250,7 @@ const r2Bundle = {
   meta: { gameGUID: '1B9A7E5C-1111-2222-3333-444455556666', format: 'cc', p1HeroCardId: 'bravo', p2HeroCardId: 'arakni',
     p1HeroName: 'Bravo', p2HeroName: 'Arakni', p1DisplayName: 'Camille', p2DisplayName: 'Bob' },
   files: {
-    'replayLog.txt': r2Log, 'origGamestate.txt': r2State({}), 'commandfile.txt': '',
+    'replayLog.txt': r2Log, 'origGamestate.txt': r2State({ p1Hand: ['snatch_red', 'sink_below_blue'], p2Hand: ['sink_below_blue'] }), 'commandfile.txt': '',
     'turn_1-1_Gamestate.txt': r2State({ p1Hand: ['snatch_red', 'sink_below_blue'], p2Ars: ['art_of_war_yellow'] }),
     'turn_2-1_Gamestate.txt': r2State({ main: 2, life: '20 16', p1Hand: ['sink_below_blue'], p1Ars: ['x_blue'] }),
     'turn_1-2_Gamestate.txt': r2State({ turn: 2, life: '20 16' }),
@@ -3289,6 +3289,21 @@ eq(Parser.parse(R2.convert(r2Draw, { gameId: '1' }).raw).endStats.me.draw, true,
 const r2Mirror = JSON.parse(JSON.stringify(r2Bundle));
 r2Mirror.meta.p2HeroCardId = 'bravo'; r2Mirror.meta.p2HeroName = 'Bravo';
 assert(R2.convert(r2Mirror).raw.includes("Bob's turn 1 has begun."), 'replay→raw : miroir → pseudos');
+eq(r2Es.byPlayer[1].cardResults.find(c => c.cardId === 'd_red').numCopies, 3, 'replay→raw : deck de départ listé (copies, même jamais jouées)');
+const r2Arena = JSON.parse(JSON.stringify(r2Bundle));
+r2Arena.files['replayState_9.txt'] = r2Final.split('\r\n').map((l, i) => i === 14 ? l + ' bravo 0 0 0 0 0 0 1 0 0 tok_red 1 0 0 0 0 0 0 0 0' : l).join('\r\n');
+const r2ArEs = R2.endStats(r2Arena).byPlayer[1];
+eq(r2ArEs.arenaCardResults.map(c => c.cardId).join(','), 'bravo', 'replay→raw : héros/équipement → arenaCardResults (comme Talishar)');
+eq(r2ArEs.tokenResults.map(c => c.cardId).join(','), 'tok_red', 'replay→raw : carte hors deck → tokenResults');
+const r2Ch = JSON.parse(JSON.stringify(r2Bundle));
+const r2ccs = n => { const a = new Array(50).fill(0); a[22] = n; a[23] = 2; a[48] = 1; return a.join(' '); };
+r2Ch.files['replayState_2.txt'] = r2State({ main: 1, turn: 1 }, { 44: 'snatch_red 1 HAND 0', 45: r2ccs(4) });
+r2Ch.files['replayState_3.txt'] = r2State({ main: 1, turn: 1 }, { 44: 'snatch_red 1 HAND 0', 45: r2ccs(6) });
+const r2ChRaw = R2.convert(r2Ch, { gameId: '7' }).raw;
+const r2ChLine = (r2ChRaw.split('=== COMBAT CHAIN')[1] || '').split('\n')[1] || '';
+eq(r2ChLine, JSON.stringify({ turn: 'Bravo#1', card: 'Snatch', power: 6, defense: 2, prevent: 0, target: 'Arakni', kw: ['goAgain'] }),
+  'replay→raw : COMBAT CHAIN = dernière valeur effective du lien (CachedTotalPower/Block)');
+eq(Parser.parse(r2ChRaw).chain.length, 1, 'replay→raw : chaîne lue par le parseur');
 const r2P2 = JSON.parse(JSON.stringify(r2Bundle)); r2P2.playerID = 2;
 r2P2.files['replayState_9.txt'] = r2Final.split('\r\n').map((l, i) => i === 39 ? '2' : l).join('\r\n');
 const r2P2Rec = Parser.parse(R2.convert(r2P2, { gameId: '2' }).raw);

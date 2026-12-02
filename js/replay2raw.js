@@ -14,6 +14,7 @@
  *     comme SerializeGameResult / PopulateTurnStatsAndAggregates de Talishar
  *     includes/functions.inc.php ; constantes de Libraries/StatFunctions.php) ;
  *   - bloc RAW CHATLOG (couleurs des cartes par occurrence).
+ *   - COMBAT CHAIN (attaque/défense effectives) depuis l'état de chaîne des états pas à pas ;
  * Le replay ne porte pas le n° de partie Talishar : le grabber de replays le
  * relève pendant la partie (store Redux) et l'envoie avec le paquet ; à défaut
  * la clé est le GUID de la partie.
@@ -80,7 +81,7 @@
     }
     return out;
   }
-  function playerStats(L, p, me, names, startChar, winner, first) {
+  function playerStats(L, p, me, names, startChar, startDeck, winner, first) {
     const base = p === 1 ? 0 : 18;
     const cs = nums(L[base + 14]), ts = nums(L[base + 15]).map(Number);
     const ots = nums(L[(p === 1 ? 18 : 0) + 15]).map(Number);
@@ -95,12 +96,23 @@
     const myChar = startChar[p] || [], oppChar = startChar[p === 1 ? 2 : 1] || [];
     if (myChar[0]) d.yourHero = myChar[0];
     if (oppChar[0]) { d.opponentHero = oppChar[0]; d.opposingHero = oppChar[0]; }
-    d.cardResults = [];
+    // Comme PopulateCardStatResults : les cartes du DECK (liste de départ, copies
+    // comptées, même jamais jouées) dans cardResults ; hors deck → arenaCardResults
+    // (personnage/équipement/arme, ou activée/déclenchée/pitchée), sinon tokenResults.
+    const deckIds = startDeck[p] || [], charIds = new Set(startChar[p] || []);
+    const entry = (id, st) => ({ cardId: id, played: st('played'), blocked: st('blocked'), pitched: st('pitched'), hits: st('hits'),
+      discarded: st('discarded'), charged: st('charged'), cardName: nm(id), pitchValue: RB.pitchOfId(id) || 0,
+      katsuDiscard: st('katsuDiscard'), activated: st('activated'), passiveTriggered: st('passiveTriggered') });
+    const copies = {};
+    deckIds.forEach(id => { copies[id] = (copies[id] || 0) + 1; });
+    d.cardResults = Object.keys(copies).map(id => Object.assign(entry(id, () => 0), { numCopies: copies[id] }));
+    d.arenaCardResults = []; d.tokenResults = [];
     for (let i = 0; i + CSP <= cs.length; i += CSP) {
-      const id = cs[i], st = k => +cs[i + CS[k]] || 0;
-      d.cardResults.push({ cardId: id, played: st('played'), blocked: st('blocked'), pitched: st('pitched'), hits: st('hits'),
-        discarded: st('discarded'), charged: st('charged'), cardName: nm(id), pitchValue: RB.pitchOfId(id) || 0,
-        katsuDiscard: st('katsuDiscard'), activated: st('activated'), passiveTriggered: st('passiveTriggered') });
+      const id = cs[i], st = k => +cs[i + CS[k]] || 0, e = entry(id, st);
+      const inDeck = d.cardResults.find(c => c.cardId === id);
+      if (inDeck) { Object.assign(inDeck, e, { numCopies: inDeck.numCopies }); continue; }
+      if (charIds.has(id) || st('activated') > 0 || st('passiveTriggered') > 0 || st('pitched') > 0) d.arenaCardResults.push(e);
+      else d.tokenResults.push(e);
     }
     const counts = {};
     myChar.forEach(id => { counts[id] = (counts[id] || 0) + 1; });
@@ -145,9 +157,16 @@
       .filter(k => k != null).sort((a, b) => a - b);
     return ks.length ? bundle.files['replayState_' + ks[ks.length - 1] + '.txt'] : null;
   }
+  const startState = d => d.initial() || (d.turns[0] && d.turnState(d.turns[0].turn, d.turns[0].player));
   function startCharacters(d) {
-    const st = d.initial() || (d.turns[0] && d.turnState(d.turns[0].turn, d.turns[0].player));
+    const st = startState(d);
     const ids = p => (st ? st.players[p].character.map(c => c.id) : []);
+    return { 1: ids(1), 2: ids(2) };
+  }
+  // Liste de deck de départ (deck + main + arsenal de l'état initial).
+  function startDecks(d) {
+    const st = startState(d);
+    const ids = p => (st ? [].concat(st.players[p].deck, st.players[p].hand.map(c => c.id), st.players[p].arsenal.map(c => c.id)) : []);
     return { 1: ids(1), 2: ids(2) };
   }
 
@@ -171,13 +190,40 @@
     const first = parseInt(String(L[39] || '').trim(), 10);
     // 0 = pas (encore) de vainqueur, sauf partie terminée → nulle (PlayerWon(0)).
     const w = (winner === 1 || winner === 2) ? winner : (winner === 0 && finalOver(L) ? 0 : null);
-    const sc = startCharacters(d);
+    const sc = startCharacters(d), sd = startDecks(d);
     return {
       myPlayerID: me, source: SOURCE,
-      byPlayer: { 1: playerStats(L, 1, me, d.names, sc, w, first), 2: playerStats(L, 2, me, d.names, sc, w, first) }
+      byPlayer: { 1: playerStats(L, 1, me, d.names, sc, sd, w, first), 2: playerStats(L, 2, me, d.names, sc, sd, w, first) }
     };
   }
   function finalOver(L) { return String(extraLine(L, 61) || '').trim() === '2'; }
+
+  // ---------- Chaîne de combat (attaque/défense EFFECTIVES) ----------
+  // Comme le bloc COMBAT CHAIN du Log Grabber (activeChainLink.totalPower/totalDefense),
+  // mais lu dans les états pas à pas : ligne 44 = chaîne (pièce 0 = attaquant),
+  // ligne 45 = état de chaîne, valeurs mises en cache par EvaluateCombatChain
+  // (CombatChain.php ; indices $CCS_* de Constants.php). On garde la DERNIÈRE valeur
+  // de chaque lien (les pumps s'ajoutent). Vérifié identique au Log Grabber (27/27 liens).
+  const CCS = { power: 22, block: 23, dominate: 27, overpower: 31, goAgain: 48 };
+  function combatChain(bundle, names, turnKey, heroOf) {
+    const ks = Object.keys(bundle.files).map(f => (/^replayState_(\d+)\.txt$/.exec(f) || [])[1])
+      .filter(Boolean).map(Number).sort((a, b) => a - b);
+    const links = [];
+    let cur = null;
+    for (const k of ks) {
+      const L = lines(bundle.files['replayState_' + k + '.txt']);
+      if (L.length < 60) continue;
+      const id = nums(L[44])[0];
+      if (!id || id === '-') { if (cur) { links.push(cur); cur = null; } continue; }
+      const ccs = nums(L[45]), main = parseInt(String(L[54]).trim(), 10), turn = parseInt(String(L[41]).trim(), 10);
+      const key = turnKey(main, turn), card = names[id] || RB.guessName(id);
+      const kw = ['goAgain', 'dominate', 'overpower'].filter(w => ccs[CCS[w]] === '1');
+      const o = { turn: key, card, power: +ccs[CCS.power] || 0, defense: +ccs[CCS.block] || 0, prevent: 0, target: heroOf(L, main === 1 ? 2 : 1), kw };
+      if (!cur || cur.card !== card || cur.turn !== key) { if (cur) links.push(cur); cur = o; } else Object.assign(cur, o);
+    }
+    if (cur) links.push(cur);
+    return links;
+  }
 
   // ---------- Snapshots par tour ----------
   const withId = c => c.name + ' (' + c.id + ')';
@@ -228,6 +274,10 @@
     const soul = pl => String(pl.soul.length) + (pl.soul.length ? ' (' + pl.soul.map(c => c.name).join(', ') + ')' : '');
     const hero = pl => (pl.character[0] ? pl.character[0].name : '(inconnu)');
     const stats = endStats(bundle);
+    // Tour 0 = tour du 1er joueur, jamais marqué dans le journal → « Ouverture ».
+    const chainTurnKey = (main, turn) => (turn === 0 || !(main === 1 || main === 2)) ? '__opening__' : label(main) + '#' + turn;
+    const chainHero = (L, p) => { const id = nums(L[p === 1 ? 3 : 21])[0]; return id ? (d.names[id] || RB.guessName(id)) : null; };
+    const chain = combatChain(bundle, d.names, chainTurnKey, chainHero);
 
     const startSt = init || (snaps[0] && snaps[0].st);
     const startLife = p => (startSt ? startSt.life[p] : null);
@@ -258,6 +308,7 @@
       + block('LIFE SNAPSHOTS (vie et taille de deck : toi / adversaire)', rows(st =>
           'me=' + st.life[me] + ' opp=' + st.life[opp] + ' myDeck=' + st.players[me].deckCount + ' oppDeck=' + st.players[opp].deckCount))
       + '\n=== META ===\n' + metaRows.map(([k, v]) => k + ': ' + v).join('\n') + '\n'
+      + block('COMBAT CHAIN (attaque/défense effectives, buffs compris)', chain.map(l => JSON.stringify(l)))
       + (stats ? '\n=== END GAME STATS (Talishar, JSON) ===\n' + JSON.stringify(stats) + '\n' : '')
       + (raw.length ? '\n=== RAW CHATLOG (state.game.chatLog, verbatim) ===\n' + JSON.stringify(raw) + '\n' : '');
 
