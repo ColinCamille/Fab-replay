@@ -1250,8 +1250,18 @@
     );
   }
 
+  // Arrête la lecture automatique d'un plateau monté (démontage, changement de
+  // partie, retour au tableau de bord). Sans ça, le minuteur de l'ancien montage
+  // continuait sur le NOUVEAU plateau (autre partie) et levait une erreur à
+  // chaque tic.
+  function stopPlayback(container) {
+    if (container && typeof container.__brStop === 'function') container.__brStop();
+  }
+
   function mount(container, GAME) {
     if (!container || !GAME || !GAME.turns) return;
+    stopPlayback(container);   // minuteur d'un montage précédent
+    container.__brStop = null;
     const data = buildTimeline(GAME), steps = data.steps, P = data.players;
     CUR_IDS = data.cardIds || {};
     if (!steps.length) { container.innerHTML = '<div class="br-empty">Pas d\'action à rejouer pour cette partie.</div>'; return; }
@@ -1626,8 +1636,20 @@
       paintArt(container);
     }
     function go(n, prev) { i = Math.max(0, Math.min(steps.length - 1, n)); render(prev); container.__brIndex = i; }
-    function stop() { playing = false; clearInterval(timer); $('.br-play').innerHTML = ICON.play; $('.br-play').title = 'Lecture automatique'; }
-    function play() { if (i >= steps.length - 1) go(0); playing = true; $('.br-play').innerHTML = ICON.pause; $('.br-play').title = 'Pause'; timer = setInterval(() => { if (i >= steps.length - 1) { stop(); return; } go(i + 1, i); }, 1150); }
+    const playBtn = $('.br-play');
+    function stop() { playing = false; clearInterval(timer); timer = null; if (playBtn) { playBtn.innerHTML = ICON.play; playBtn.title = 'Lecture automatique'; } }
+    function play() {
+      if (i >= steps.length - 1) go(0);
+      playing = true; if (playBtn) { playBtn.innerHTML = ICON.pause; playBtn.title = 'Pause'; }
+      clearInterval(timer);
+      timer = setInterval(() => {
+        // Plateau remplacé (autre partie) ou retiré de la page : on s'arrête.
+        if (container.__brStop !== stop || !playBtn.isConnected) { stop(); return; }
+        if (i >= steps.length - 1) { stop(); return; }
+        go(i + 1, i);
+      }, 1150);
+    }
+    container.__brStop = stop;
 
     container.querySelector('[data-act="next"]').addEventListener('click', () => { stop(); go(i + 1, i); });
     container.querySelector('[data-act="prev"]').addEventListener('click', () => { stop(); go(i - 1, i); });
@@ -1925,6 +1947,6 @@
     relayout();
   }
 
-  root.BoardReplay = { mount, buildTimeline, pickCardId, collectCardIds };
+  root.BoardReplay = { mount, stop: stopPlayback, buildTimeline, pickCardId, collectCardIds };
   if (typeof module === 'object' && module.exports) module.exports = root.BoardReplay;
 })(typeof self !== 'undefined' ? self : this);
