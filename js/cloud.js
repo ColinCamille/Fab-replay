@@ -22,8 +22,8 @@
  *   fetchGamesRaw(uid,ids) → `raw` des ids donnés, par lots (≤ RAW_BATCH/requête)
  *   updateRaw(id, raw)     → remplace le log brut d'une partie (compaction)
  *   createPairing(label)   → { token } (appairage 1-clic du grabber, phase 2)
- *   replayForGame(id)      → fiche `replays` d'une de MES parties (ou null)
- *   loadReplayBundle(id)   → paquet JSON du replay officiel (cache IndexedDB), ou null
+ *   replayForGame(id, uid?)    → fiche `replays` d'une partie (la mienne, ou celle d'un ami `uid`), ou null
+ *   loadReplayBundle(id, uid?) → paquet JSON du replay officiel (cache IndexedDB), ou null
  * ============================================================ */
 (function (root) {
   'use strict';
@@ -361,8 +361,9 @@
   }
 
   // ---------- Replays officiels Talishar (grabber de replays) ----------
-  // Table `replays` (fiche par partie, RLS : les miens seulement) + bucket privé
-  // `replays` (<user_id>/<game_guid>.json.gz). JAMAIS pour les parties d'amis.
+  // Table `replays` (fiche par partie) + bucket privé `replays`
+  // (<user_id>/<game_guid>.json.gz). RLS : les miens + ceux d'un ami ACCEPTÉ
+  // (lecture seule, migration replays_select_friends).
   // Cache local : base IndexedDB à part (`fab-replays`), octets gzip par game_guid
   // (un replay ne change plus une fois envoyé) → pas de re-téléchargement.
   const RDB = 'fab-replays', RSTORE = 'bundles';
@@ -393,27 +394,32 @@
     } catch (e) { return null; }
   }
 
-  // Fiche du replay rattaché à une de MES parties (null si aucun).
-  async function replayForGame(gameId) {
+  // Fiche du replay rattaché à une partie (null si aucun). `ownerId` = l'ami dont
+  // on regarde la partie ; absent = moi. Filtre EXPLICITE sur le propriétaire : la
+  // RLS laisse aussi voir les replays des amis (même piège que fetchGames).
+  async function replayForGame(gameId, ownerId) {
     if (!client || !currentUser || gameId == null) return null;
     const { data, error } = await client.from('replays')
       .select('game_guid, game_id, player_id, p1_hero, p2_hero, format, ended_at, state_count, storage_path')
-      .eq('user_id', currentUser.id).eq('game_id', String(gameId))
+      .eq('user_id', ownerId || currentUser.id).eq('game_id', String(gameId))
       .order('ended_at', { ascending: false }).limit(1);
     if (error) throw error;
     return (data && data[0]) || null;
   }
 
   // Paquet JSON du replay d'une partie (cache local puis bucket), ou null.
-  async function loadReplayBundle(gameId) {
-    const row = await replayForGame(gameId);
+  async function loadReplayBundle(gameId, ownerId) {
+    const row = await replayForGame(gameId, ownerId);
     if (!row || !row.storage_path) return null;
-    let bytes = await replayCache(row.game_guid);
+    // Clé du cache : le GUID pour mes replays ; propriétaire + GUID pour un ami (si
+    // on a joué l'un contre l'autre, la MÊME partie a deux replays, un par place).
+    const key = ownerId && ownerId !== currentUser.id ? ownerId + '/' + row.game_guid : row.game_guid;
+    let bytes = await replayCache(key);
     if (!bytes) {
       const { data, error } = await client.storage.from('replays').download(row.storage_path);
       if (error) throw error;
       bytes = new Uint8Array(await data.arrayBuffer());
-      await replayCache(row.game_guid, bytes);
+      await replayCache(key, bytes);
     }
     const plain = new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')));
     const bundle = JSON.parse(await plain.text());

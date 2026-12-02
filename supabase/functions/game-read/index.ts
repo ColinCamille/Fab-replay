@@ -10,7 +10,8 @@
 //        a un replay officiel (table `replays`), bloc `=== REPLAY SUMMARY ===`
 //        ajouté à la fin (résumé compact tiré de js/replaybundle.js : état des
 //        deux camps à chaque tour, info cachée comprise, puis une ligne par
-//        action). Options : replay=0 (sans), deck=N (dessus du deck, défaut 5).
+//        action). Options : replay=0 (sans), deck=N (dessus du deck, défaut 5),
+//        replay=raw (le paquet de replay brut, gzip, au lieu du log).
 //   GET ?hero=boltyn&opp=marlynn&limit=5 → liste JSON (plus récentes d'abord,
 //        champ has_replay)
 //
@@ -101,6 +102,17 @@ Deno.serve(async (req: Request) => {
       .eq("user_id", tok.user_id).eq("game_id", gameId).maybeSingle();
     if (error) return json({ error: error.message }, 500);
     if (!data) return json({ error: "not found" }, 404);
+    // replay=raw : le paquet de replay brut (gzip, tel que stocké) — pour tester
+    // des outils externes (ex. visionneuse Fabulous) sur de vraies parties.
+    if (url.searchParams.get("replay") === "raw") {
+      const { data: rp } = await sb.from("replays").select("storage_path")
+        .eq("user_id", tok.user_id).eq("game_id", gameId)
+        .order("ended_at", { ascending: false }).limit(1).maybeSingle();
+      if (!rp) return json({ error: "no replay" }, 404);
+      const { data: blob, error: dlErr } = await sb.storage.from("replays").download(rp.storage_path);
+      if (dlErr || !blob) return json({ error: dlErr?.message || "fichier absent" }, 500);
+      return new Response(blob, { headers: { "content-type": "application/gzip" } });
+    }
     let body = data.raw as string;
     if (url.searchParams.get("replay") !== "0") {
       const deck = Math.min(Math.max(Number(url.searchParams.get("deck") ?? 5) || 0, 0), 20);
