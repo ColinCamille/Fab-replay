@@ -88,7 +88,26 @@
       document.body.appendChild(prev);
       const PW = 224, PH = 313;
       const sel = '.eq-slot[data-card], .hero-avatar[data-hero], .card-chip, .ev-thumb, .rex-mini';
+      // Toucher (téléphone, tablette) : pas de survol → un TAP sur une carte
+      // l'affiche en grand au centre de l'écran ; un 2e tap (n'importe où) ferme.
+      let lastPtr = 'mouse';
+      rv.addEventListener('pointerdown', e => { lastPtr = e.pointerType || 'mouse'; }, true);
+      rv.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') lastPtr = 'mouse'; });
+      const closeTouch = () => { prev.classList.remove('show', 'br-touch'); };
+      document.addEventListener('click', e => {
+        if (prev.classList.contains('br-touch')) { closeTouch(); e.preventDefault(); e.stopPropagation(); return; }
+        if (lastPtr === 'mouse' || !rv.contains(e.target)) return;
+        const el = e.target.closest(sel);
+        const img = el && el.querySelector('img');
+        if (!img || !img.src) return;
+        prev.style.backgroundImage = "url('" + img.src + "')";
+        prev.style.left = ''; prev.style.top = '';
+        prev.classList.add('show', 'br-touch');
+        e.preventDefault(); e.stopPropagation();
+      }, true);
+      document.addEventListener('keydown', e => { if (e.key === 'Escape') closeTouch(); });
       rv.addEventListener('mouseover', e => {
+        if (lastPtr !== 'mouse') return;     // tap : géré au clic (aperçu centré)
         const el = e.target.closest(sel);
         const img = el && el.querySelector('img');
         if (!img || !img.src) { prev.classList.remove('show'); return; }
@@ -102,7 +121,7 @@
         prev.style.top = Math.max(8, top) + 'px';
         prev.classList.add('show');
       });
-      rv.addEventListener('mouseout', e => { if (e.target.closest(sel)) prev.classList.remove('show'); });
+      rv.addEventListener('mouseout', e => { if (e.target.closest(sel) && !prev.classList.contains('br-touch')) prev.classList.remove('show'); });
     }
   }
 

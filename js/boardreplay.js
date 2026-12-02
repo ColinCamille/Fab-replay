@@ -1818,10 +1818,38 @@
       pv.style.top = Math.max(8, top) + 'px';
       pv.classList.add('show');
     }
+    // Toucher (téléphone, tablette) : pas de survol → un TAP sur une carte
+    // l'affiche en GRAND au centre (.br-touch) ; le tap suivant, n'importe où,
+    // la ferme. Les zones (cimetière, banni…) gardent leur liste au tap.
+    function showTouchPreview(tile) {
+      const pv = container.querySelector('.br-preview'); if (!pv) return false;
+      const art = tile.matches('.br-art') ? tile : tile.querySelector('.br-art');
+      if (!art || !art.classList.contains('has-img') || !art.style.backgroundImage) return false;
+      pv.style.backgroundImage = art.style.backgroundImage;
+      pv.style.left = ''; pv.style.top = '';
+      pv.classList.add('show', 'br-touch');
+      return true;
+    }
     if (!container.__brHoverBound) {
       container.__brHoverBound = true;
-      container.addEventListener('mouseover', e => { const t = e.target.closest('[data-card]'); if (t) showPreview(t); });
-      container.addEventListener('mouseout', e => { const t = e.target.closest('[data-card]'); if (t) { const pv = container.querySelector('.br-preview'); if (pv) pv.classList.remove('show'); } });
+      let lastPtr = 'mouse';
+      container.addEventListener('pointerdown', e => { lastPtr = e.pointerType || 'mouse'; }, true);
+      container.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') lastPtr = 'mouse'; });
+      container.addEventListener('click', e => {
+        const pv = container.querySelector('.br-preview');
+        if (pv && pv.classList.contains('br-touch')) { pv.classList.remove('show', 'br-touch'); e.stopPropagation(); return; }
+        if (lastPtr === 'mouse') return;
+        if (e.target.closest('.br-slot.br-clickable, button, input')) return;   // zones : liste ; contrôles
+        const t = e.target.closest('[data-card]');
+        if (t && showTouchPreview(t)) e.stopPropagation();
+      }, true);
+      container.addEventListener('mouseover', e => { if (lastPtr !== 'mouse') return; const t = e.target.closest('[data-card]'); if (t) showPreview(t); });
+      container.addEventListener('mouseout', e => { const t = e.target.closest('[data-card]'); if (t) { const pv = container.querySelector('.br-preview'); if (pv && !pv.classList.contains('br-touch')) pv.classList.remove('show'); } });
+      // Aperçu tactile ouvert : le tap suivant, où qu'il soit, le ferme.
+      document.addEventListener('click', e => {
+        const pv = container.querySelector('.br-preview');
+        if (pv && pv.classList.contains('br-touch') && !container.contains(e.target)) pv.classList.remove('show', 'br-touch');
+      }, true);
     }
 
     // ---- Clic sur une zone (Cimetière / Banni / Pitch / Arsenal) : overlay qui
