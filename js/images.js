@@ -11,9 +11,20 @@
 (function (root) {
   'use strict';
 
+  // Hôtes d'images MORTS que goagain renvoie encore (constaté le 02/12/2026) :
+  // l'ancien CDN CloudFront de Legend Story n'a plus d'enregistrement DNS et son
+  // bucket S3 répond 403. Leurs URL « existent » mais ne chargent pas → fond vide
+  // (surtout les full-arts Marvel « -MV_BACK » des héros). On les ignore partout.
+  const DEAD_IMG_HOST = /^https?:\/\/(d2wlb52bya4y8z\.cloudfront\.net|legendstory-production-s3-public\.s3\.amazonaws\.com)\//i;
+  const isLiveUrl = u => typeof u === 'string' && !DEAD_IMG_HOST.test(u);
+
   const cardMetaCache = (function () {
-    try { return JSON.parse(localStorage.getItem('fabCardMetaCacheV2') || '{}'); }
+    let c = {};
+    try { c = JSON.parse(localStorage.getItem('fabCardMetaCacheV2') || '{}') || {}; }
     catch (e) { return {}; }
+    // Purge des entrées mémorisées avec une URL morte → nouvelle résolution.
+    for (const k of Object.keys(c)) { if (c[k] && c[k].image && !isLiveUrl(c[k].image)) delete c[k]; }
+    return c;
   })();
   function saveMetaCache() {
     try { localStorage.setItem('fabCardMetaCacheV2', JSON.stringify(cardMetaCache)); } catch (e) {}
@@ -23,7 +34,7 @@
     depth = depth || 0;
     if (!obj || depth > 5) return null;
     if (typeof obj === 'string') {
-      if (/^https?:\/\//.test(obj) && /\.(png|jpe?g|webp|avif)(\?.*)?$/i.test(obj)) return obj;
+      if (/^https?:\/\//.test(obj) && /\.(png|jpe?g|webp|avif)(\?.*)?$/i.test(obj) && isLiveUrl(obj)) return obj;
       return null;
     }
     if (Array.isArray(obj)) { for (const it of obj) { const r = findImageUrl(it, depth + 1); if (r) return r; } return null; }
@@ -50,7 +61,7 @@
       const av = obj.art_variations;
       const isFA = Array.isArray(av) && av.some(v => /^fa$|full/i.test(String(v)));
       const url = obj.image_url || obj.image || null;
-      if (typeof url === 'string') {
+      if (isLiveUrl(url)) {
         const file = url.split('/').pop() || '';
         // La pleine illustration est la FACE ARRIÈRE (_BACK) d'une Marvel (-MV).
         // NB : sur les sets récents (OMN), l'avant ET l'arrière sont tagués FA,
@@ -75,7 +86,7 @@
     }
     if (typeof obj === 'object') {
       const url = obj.image_url || obj.image || null;
-      if (typeof url === 'string') {
+      if (isLiveUrl(url)) {
         const file = url.split('/').pop() || '';
         if (/-MV(\.|_|$)/i.test(file) && !/_BACK/i.test(file)) return url;   // face avant Marvel
       }
@@ -183,10 +194,45 @@
   async function resolveCardImage(name, pitch) { return (await resolveCardMeta(name, pitch)).image; }
 
   // Image de héros pour le carrousel/avatars : privilégie la version « Marvel »
-  // (full-art) si l'API en renvoie une, sinon l'illustration standard. Cache dédié.
+  // (full-art) si l'API en renvoie une, sinon l'illustration standard, sinon la
+  // carte du CDN Talishar (héros absents de goagain : Dr. Mortimer, Zane…). Cache dédié.
   // Version de cache : à bumper quand la logique de choix d'image héros change,
   // pour invalider les entrées mémorisées dans le navigateur.
-  const HERO_IMG_CACHE_V = 'fa6';
+  const HERO_IMG_CACHE_V = 'fa7';
+  const TALISHAR_IMG = 'https://images.talishar.net/public/cardimages/english/';
+  // Identifiant Talishar d'un héros à partir de son nom : minuscules, accents et
+  // ponctuation retirés, espaces → « _ » (« Dr. Mortimer, Blight of the Pits » →
+  // dr_mortimer_blight_of_the_pits, « Jarl Vetreiði » → jarl_vetreidi, « Dash I/O » → dash_io).
+  function talisharHeroId(name) {
+    const id = String(name || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
+      .replace(/ð/gi, 'd').replace(/æ/gi, 'ae').toLowerCase()
+      .replace(/[^a-z0-9\s]/g, '').trim().replace(/\s+/g, '_');
+    return id || null;
+  }
+  // Vérifie qu'une image se charge VRAIMENT (le fond CSS n'a pas d'onerror : une
+  // URL morte donnerait un avatar vide). Hors navigateur (tests Node) : pas de vérif.
+  function probeImage(url, ms) {
+    if (typeof Image === 'undefined') return Promise.resolve(true);
+    return new Promise(resolve => {
+      const img = new Image();
+      let done = false;
+      const end = ok => { if (!done) { done = true; resolve(ok); } };
+      img.onload = () => end(img.naturalWidth > 0);
+      img.onerror = () => end(false);
+      setTimeout(() => end(false), ms || 8000);
+      img.src = url;
+    });
+  }
+  // Toutes les URL vivantes d'une carte goagain (impressions), dans l'ordre.
+  function allImageUrls(obj, out, depth) {
+    out = out || []; depth = depth || 0;
+    if (!obj || depth > 6) return out;
+    if (typeof obj === 'string') {
+      if (/^https?:\/\//.test(obj) && /\.(png|jpe?g|webp|avif)(\?.*)?$/i.test(obj) && isLiveUrl(obj) && out.indexOf(obj) < 0) out.push(obj);
+    } else if (Array.isArray(obj)) obj.forEach(it => allImageUrls(it, out, depth + 1));
+    else if (typeof obj === 'object') Object.keys(obj).forEach(k => allImageUrls(obj[k], out, depth + 1));
+    return out;
+  }
   // Mots « vides » ignorés pour comparer des noms de héros multi-formes.
   const HERO_STOP = new Set(['the', 'of', 'and', 'a', 'de', 'le', 'la', 'du', 'des']);
   const heroTokens = s => String(s || '').toLowerCase().split(/[^a-z0-9]+/).filter(t => t && !HERO_STOP.has(t));
@@ -195,6 +241,7 @@
     if (!name) return null;
     const key = 'H:' + HERO_IMG_CACHE_V + ':' + name;
     if (cardMetaCache[key]) return cardMetaCache[key].image;
+    let list = [], apiOk = true;
     try {
       // On requête sur le NOM DE BASE (1er mot) : plus fiable que le nom complet
       // qui peut différer (« Kayo Underhanded Cheat » vs « Kayo, Underhanded Cheat »).
@@ -207,31 +254,40 @@
       // /hero/i (et pas === 'Hero') → on garde AUSSI les « Demi-Hero » (formes
       // transformées d'Arakni : Black Widow, Funnel Web…), sinon elles étaient
       // exclues et on retombait sur la forme de base (jeune Arakni).
-      const list = (json.data || json.cards || json.results || []).filter(c => !c.types || (c.types || []).some(t => /hero/i.test(t)));
-      const target = stripName(name);
-      // 1) correspondance EXACTE (ponctuation ignorée). 2) sinon, la forme qui
-      // partage le PLUS de mots DISTINCTIFS avec le nom cible (« tarantula »,
-      // « marionette »…) — évite de retomber sur la forme de base « Arakni » via
-      // un simple préfixe. 3) sinon 1re carte.
-      let best = list.find(c => stripName(c.name) === target);
-      if (!best && list.length) {
-        const tgt = heroTokens(name);
-        let bestScore = 0;
-        for (const c of list) {
-          const ct = new Set(heroTokens(c.name));
-          const score = tgt.filter(t => ct.has(t)).length;
-          if (score > bestScore) { bestScore = score; best = c; }
-        }
-        if (!best) best = list[0];
+      list = (json.data || json.cards || json.results || []).filter(c => !c.types || (c.types || []).some(t => /hero/i.test(t)));
+    } catch (e) { apiOk = false; }
+    const target = stripName(name);
+    // 1) correspondance EXACTE (ponctuation ignorée). 2) sinon, la forme qui
+    // partage le PLUS de mots DISTINCTIFS avec le nom cible (« tarantula »,
+    // « marionette »…) — évite de retomber sur la forme de base « Arakni » via
+    // un simple préfixe. 3) sinon 1re carte.
+    let best = list.find(c => stripName(c.name) === target);
+    if (!best && list.length) {
+      const tgt = heroTokens(name);
+      let bestScore = 0;
+      for (const c of list) {
+        const ct = new Set(heroTokens(c.name));
+        const score = tgt.filter(t => ct.has(t)).length;
+        if (score > bestScore) { bestScore = score; best = c; }
       }
-      // Priorité : full art (face _BACK des Marvel) → face Marvel → illustration normale.
-      const image = (best && (findFullArtImageUrl(best) || findMarvelImageUrl(best))) || (best ? findImageUrl(best) : null);
-      cardMetaCache[key] = { image: image || null };
-      saveMetaCache();
-      return image || null;
-    } catch (e) {
-      return resolveCardImage(name);   // repli : illustration standard
+      if (!best) best = list[0];
     }
+    // Candidats par priorité : full art (face _BACK des Marvel) → face Marvel →
+    // autres illustrations → carte du CDN Talishar. On garde la 1re qui charge.
+    const cands = [];
+    const push = u => { if (u && cands.indexOf(u) < 0) cands.push(u); };
+    if (best) { push(findFullArtImageUrl(best)); push(findMarvelImageUrl(best)); allImageUrls(best).forEach(push); }
+    const tid = talisharHeroId(name);
+    if (tid) push(TALISHAR_IMG + tid + '.webp');
+    for (const u of cands) {
+      if (await probeImage(u)) {
+        // goagain injoignable → image Talishar de secours, non mémorisée (on
+        // retentera le full art au prochain chargement).
+        if (apiOk) { cardMetaCache[key] = { image: u }; saveMetaCache(); }
+        return u;
+      }
+    }
+    return null;   // rien ne charge (hors ligne ?) : pas mémorisé, on retentera
   }
 
   // ============================================================
@@ -371,5 +427,5 @@
     return color;
   }
 
-  root.CardImages = { resolveCardMeta, resolveCardImage, resolveHeroCardImage, findImageUrl, findMarvelImageUrl, findFullArtImageUrl, findCardTypeInfo, resolveHeroColor, heroColorSync, lookupHeroColor, fallbackColor };
+  root.CardImages = { resolveCardMeta, resolveCardImage, resolveHeroCardImage, talisharHeroId, isLiveUrl, findImageUrl, findMarvelImageUrl, findFullArtImageUrl, findCardTypeInfo, resolveHeroColor, heroColorSync, lookupHeroColor, fallbackColor };
 })(typeof self !== 'undefined' ? self : this);

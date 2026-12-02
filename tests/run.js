@@ -3315,9 +3315,38 @@ r2T0.files['replayLog.txt'] = "Player 1 played " + r2cl('snatch_red', 'Snatch') 
 eq(Parser.parse(R2.convert(r2T0, { gameId: '5' }).raw).health.ok, true, 'replay→raw : abandon au tour 0 ≠ capture du lobby (pas d\'alerte)');
 let r2Err = null; try { R2.convert(Object.assign({}, r2Bundle, { playerID: null, meta: {} })); } catch (e) { r2Err = e; }
 assert(r2Err, 'replay→raw : place inconnue → refus (pas de camp inventé)');
+// ---------- Images de héros : hôtes morts écartés + repli CDN Talishar ----------
+async function heroImageTests() {
+  const saved = { self: global.self, fetch: global.fetch, ls: global.localStorage };
+  const ctx = {};
+  global.self = ctx;
+  global.localStorage = { _s: {}, getItem(k) { return this._s[k] || null; }, setItem(k, v) { this._s[k] = v; } };
+  delete require.cache[require.resolve('../js/images.js')];
+  require('../js/images.js');
+  const CI = ctx.CardImages;
+  const DEAD = 'https://d2wlb52bya4y8z.cloudfront.net/media/cards/large/HNT098-MV_BACK.webp';
+  const LIVE = 'https://storage.googleapis.com/fabmaster/cardfaces/promos/HER134.png';
+  eq(CI.isLiveUrl(DEAD), false, 'images : ancien CDN CloudFront Legend Story = mort');
+  eq(CI.isLiveUrl(LIVE), true, 'images : CDN fabmaster = vivant');
+  const card = { name: 'Fang, Dracai of Blades', types: ['Hero'], printings: [
+    { image_url: DEAD.replace('-MV_BACK', '-MV'), art_variations: ['EA'] }, { image_url: DEAD, art_variations: ['FA'] }, { image_url: LIVE } ] };
+  eq(CI.findFullArtImageUrl(card), null, 'images : full art sur hôte mort ignoré');
+  eq(CI.findMarvelImageUrl(card), null, 'images : Marvel sur hôte mort ignoré');
+  eq(CI.findImageUrl(card), LIVE, 'images : illustration vivante retenue');
+  eq(CI.talisharHeroId('Dr. Mortimer, Blight of the Pits'), 'dr_mortimer_blight_of_the_pits', 'images : id Talishar (ponctuation)');
+  eq(CI.talisharHeroId('Jarl Vetreiði'), 'jarl_vetreidi', 'images : id Talishar (ð)');
+  eq(CI.talisharHeroId("Maxx 'The Hype' Nitro"), 'maxx_the_hype_nitro', 'images : id Talishar (apostrophes)');
+  eq(CI.talisharHeroId('Arakni, 5L!p3d 7hRu 7h3 cR4X'), 'arakni_5lp3d_7hru_7h3_cr4x', 'images : id Talishar (Arakni leet)');
+  global.fetch = async () => ({ ok: true, json: async () => ({ data: [card] }) });
+  eq(await CI.resolveHeroCardImage('Fang, Dracai of Blades'), LIVE, 'images : héros → 1re image vivante');
+  global.fetch = async () => ({ ok: true, json: async () => ({ data: [] }) });
+  eq(await CI.resolveHeroCardImage('Zane, Broadly Beloved'), 'https://images.talishar.net/public/cardimages/english/zane_broadly_beloved.webp', 'images : héros absent de goagain → CDN Talishar');
+  global.self = saved.self; global.fetch = saved.fetch; global.localStorage = saved.ls;
+}
 
 // ---------- Bilan ----------
-replayGrabberTests().catch(e => { failed++; console.error('  ✗ replay grabber : ' + e.stack); }).then(() => {
+replayGrabberTests().catch(e => { failed++; console.error('  ✗ replay grabber : ' + e.stack); })
+  .then(() => heroImageTests()).catch(e => { failed++; console.error('  ✗ images héros : ' + e.stack); }).then(() => {
   console.log('\n' + passed + ' assertions OK, ' + failed + ' échec(s).');
   process.exit(failed ? 1 : 0);
 });
