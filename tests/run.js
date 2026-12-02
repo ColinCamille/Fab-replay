@@ -3382,9 +3382,40 @@ async function heroImageTests() {
   global.self = saved.self; global.fetch = saved.fetch; global.localStorage = saved.ls;
 }
 
+// ---------- Compte : réconciliation sans perte + index paginé ----------
+async function cloudSyncTests() {
+  const ctx = {};
+  global.self = ctx;
+  delete require.cache[require.resolve('../js/cloud.js')];
+  require('../js/cloud.js');
+  delete global.self;
+  const C = ctx.Cloud;
+  // 471 parties importées en .txt, connexion à un compte qui ne les a pas → rien d'effacé.
+  const imported = Array.from({ length: 471 }, (_, i) => String(3000000 + i));
+  let r = C.reconcile(imported, [], null);
+  eq(r.drop.length, 0, 'compte : 1re synchro, aucune partie locale effacée');
+  eq(r.localOnly.length, 471, 'compte : parties locales absentes du compte signalées');
+  r = C.reconcile(imported, ['42'], ['42']);
+  eq(r.drop.length, 0, 'compte : partie jamais vue dans le compte gardée');
+  // Partie venue du compte puis supprimée ailleurs → retirée.
+  r = C.reconcile(['1', '2', 'local-xyz'], ['1'], ['1', '2']);
+  eq(r.drop.join(','), '2', 'compte : partie du compte supprimée ailleurs → retirée');
+  eq(r.localOnly.length, 0, 'compte : id d\'import local ni retiré ni proposé');
+  // Pagination : 2 500 lignes avec un plafond PostgREST de 1 000.
+  const all = Array.from({ length: 2500 }, (_, i) => ({ game_id: String(i) }));
+  const ranges = [];
+  const rows = await C._pageAll(async (from, to) => { ranges.push(from + '-' + to); return { data: all.slice(from, Math.min(to + 1, from + 1000)), error: null }; });
+  eq(rows.length, 2500, 'compte : index paginé complet au-delà de 1 000 parties');
+  eq(ranges.join(' '), '0-999 1000-1999 2000-2999', 'compte : pages demandées');
+  let threw = false;
+  try { await C._pageAll(async (f) => f ? { data: null, error: new Error('x') } : { data: all.slice(0, 1000), error: null }); } catch (e) { threw = true; }
+  eq(threw, true, 'compte : page en erreur → exception (jamais de liste tronquée)');
+}
+
 // ---------- Bilan ----------
 replayGrabberTests().catch(e => { failed++; console.error('  ✗ replay grabber : ' + e.stack); })
-  .then(() => heroImageTests()).catch(e => { failed++; console.error('  ✗ images héros : ' + e.stack); }).then(() => {
+  .then(() => heroImageTests()).catch(e => { failed++; console.error('  ✗ images héros : ' + e.stack); })
+  .then(() => cloudSyncTests()).catch(e => { failed++; console.error('  ✗ compte : ' + e.stack); }).then(() => {
   console.log('\n' + passed + ' assertions OK, ' + failed + ' échec(s).');
   process.exit(failed ? 1 : 0);
 });

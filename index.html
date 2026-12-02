@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chain Replay — Analyseur de parties FaB (Talishar)</title>
-<link rel="stylesheet" href="css/style.css?v=226">
+<link rel="stylesheet" href="css/style.css?v=227">
 </head>
 <body>
 
@@ -138,20 +138,20 @@
 <!-- Modules partagés (ordre important : le parseur d'abord).
      ?v=N = cache-bust : à bumper quand on modifie le CSS ou un module JS,
      pour forcer navigateurs (surtout mobiles) à recharger au lieu du cache. -->
-<script src="talishar-parser.js?v=226"></script>
-<script src="js/images.js?v=226"></script>
-<script src="js/db.js?v=226"></script>
-<script src="js/sync.js?v=226"></script>
-<script src="js/replay.js?v=226"></script>
-<script src="js/boardreplay.js?v=226"></script>
-<script src="js/replaybundle.js?v=226"></script>
-<script src="js/replay2raw.js?v=226"></script>
-<script src="js/dashboard.js?v=226"></script>
+<script src="talishar-parser.js?v=227"></script>
+<script src="js/images.js?v=227"></script>
+<script src="js/db.js?v=227"></script>
+<script src="js/sync.js?v=227"></script>
+<script src="js/replay.js?v=227"></script>
+<script src="js/boardreplay.js?v=227"></script>
+<script src="js/replaybundle.js?v=227"></script>
+<script src="js/replay2raw.js?v=227"></script>
+<script src="js/dashboard.js?v=227"></script>
 <!-- Backend Supabase (option C) : login lien magique + parties privées.
      Additif : sans connexion, l'app fonctionne comme avant. -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="js/cloud-config.js?v=226"></script>
-<script src="js/cloud.js?v=226"></script>
+<script src="js/cloud-config.js?v=227"></script>
+<script src="js/cloud.js?v=227"></script>
 
 <script>
 // ============================================================
@@ -376,10 +376,21 @@
       const text = await file.text();
       const data = JSON.parse(text);
       const res = await window.FabDB.importEntries(data);
+      // Connecté : la sauvegarde rejoint aussi le compte (sinon elle n'existerait
+      // que sur cet appareil). Échec d'envoi = parties gardées en local.
+      let sent = 0, sendErr = null;
+      if (res.imported && window.Cloud && window.Cloud.getUser && window.Cloud.getUser()) {
+        try {
+          const list = uploadListFrom(window.FabDB.normalizeImport(data));
+          if (list.length) sent = await window.Cloud.uploadGames(list);
+        } catch (err) { console.error(err); sendErr = err; }
+      }
       await reloadDashboard();
       libHint.textContent = res.imported + ' partie(s) importée(s)'
         + (res.skipped ? ', ' + res.skipped + ' ignorée(s)' : '')
-        + ' (les doublons sont fusionnés).';
+        + ' (les doublons sont fusionnés).'
+        + (sent ? ' ' + sent + ' envoyée(s) vers ton compte.' : '')
+        + (sendErr ? ' Envoi au compte échoué (gardées sur cet appareil).' : '');
       if (!res.imported) alert('Aucune partie valide trouvée dans ce fichier.');
     } catch (err) {
       console.error(err);
@@ -606,21 +617,26 @@
     } finally { deleteAcctBtn.disabled = false; }
   });
 
-  if (migrateBtn) migrateBtn.addEventListener('click', async () => {
-    if (!window.Cloud || !window.Cloud.getUser()) { alert('Connecte-toi d’abord (🔑 Se connecter).'); return; }
-    // Le `raw` n'est plus chargé avec l'entrée → on le relit ici (c'est LUI
-    // qu'on migre vers le compte).
-    const entries = await Promise.all((await window.FabDB.getAllEntries())
-      .map(async e => (e.raw || !e.hasRaw) ? e : Object.assign({}, e, { raw: await window.FabDB.getRaw(e.gameId) })));
-    const list = entries.map(e => ({
+  // Entrées locales → lignes `games` pour le compte (log brut + id du compte requis).
+  function uploadListFrom(entries) {
+    return entries.map(e => ({
       game_id: (e.record && e.record.source && e.record.source.gameId) || e.gameId,
       raw: e.raw,
       my_hero: (e.record && e.record.players && e.record.players.me && e.record.players.me.hero) || null,
       opp_hero: (e.record && e.record.players && e.record.players.opp && e.record.players.opp.hero) || null,
       format: (e.record && e.record.format) || null,
       captured_at: (e.record && e.record.source && e.record.source.capturedAt) || e.capturedAt || null,
-          meta: (e.tags && e.tags.length) || e.favorite || e.metaUpdatedAt ? { tags: e.tags || [], favorite: !!e.favorite, metaUpdatedAt: e.metaUpdatedAt || null } : null
+      meta: (e.tags && e.tags.length) || e.favorite || e.metaUpdatedAt ? { tags: e.tags || [], favorite: !!e.favorite, metaUpdatedAt: e.metaUpdatedAt || null } : null
     })).filter(g => g.raw && window.Cloud.isCloudGameId(g.game_id));
+  }
+
+  if (migrateBtn) migrateBtn.addEventListener('click', async () => {
+    if (!window.Cloud || !window.Cloud.getUser()) { alert('Connecte-toi d’abord (🔑 Se connecter).'); return; }
+    // Le `raw` n'est plus chargé avec l'entrée → on le relit ici (c'est LUI
+    // qu'on migre vers le compte).
+    const entries = await Promise.all((await window.FabDB.getAllEntries())
+      .map(async e => (e.raw || !e.hasRaw) ? e : Object.assign({}, e, { raw: await window.FabDB.getRaw(e.gameId) })));
+    const list = uploadListFrom(entries);
     if (!list.length) { alert('Aucune partie migrable sur cet appareil (il faut le log brut + un id numérique).'); return; }
     if (!confirm('Envoyer ' + list.length + ' partie(s) de cet appareil vers ton compte ?\n(Sans doublon : une partie déjà présente sera simplement mise à jour.)')) return;
     migrateBtn.disabled = true;
@@ -763,16 +779,18 @@
         try { if (await window.FabDB.applyCloudMeta(gid, r.meta)) metaChanged++; } catch (e) { console.error(e); }
       }
     }
-    // Réconciliation des suppressions : une partie locale à id du compte (n° ou GUID,
-    // issue du compte) qui n'est PLUS dans le compte a été supprimée ailleurs →
-    // on la retire ici aussi (sans pierre tombale → réversible si re-ajoutée).
-    for (const e of local) {
-      const gid = String(e.gameId);
-      if (window.Cloud.isCloudGameId(gid) && !cloudIds.has(gid)) {
-        try { await window.FabDB.dropGame(gid); removed++; } catch (err) { console.error(err); }
-      }
+    // Réconciliation des suppressions : on ne retire une partie locale QUE si
+    // elle venait du compte (vue à une synchro précédente) et n'y est plus. Une
+    // partie jamais vue dans le compte (import .txt, sauvegarde, autre compte)
+    // est GARDÉE — jamais d'effacement de données que le compte n'a pas.
+    // Sans pierre tombale → réversible si la partie est re-ajoutée au compte.
+    const recon = window.Cloud.reconcile(local.map(e => e.gameId), cloudIds, window.Cloud.loadSeenIds(uid));
+    for (const gid of recon.drop) {
+      try { await window.FabDB.dropGame(gid); removed++; } catch (err) { console.error(err); }
     }
-    return { added, removed, metaChanged, reparsed: reparsed + regenerated, shrunk };
+    const localOnly = recon.localOnly.filter(gid => !window.FabDB.isDeleted(gid)).length;
+    window.Cloud.saveSeenIds(uid, cloudIds);
+    return { added, removed, metaChanged, reparsed: reparsed + regenerated, shrunk, localOnly };
   }
 
   if (cloudBtn) cloudBtn.addEventListener('click', async () => {
@@ -823,13 +841,14 @@
       if (!user) { closeFriendMenu(); if (_friendCtx) backToMine(); }
       if (user) {
         if (await maybePairPopup()) return;   // pop-up d'appairage → code renvoyé, on n'affiche pas le dashboard
-        const { added, removed, metaChanged, reparsed, shrunk } = await mergeCloudGames(_lastEntries);
-        if (added || removed || metaChanged || reparsed || shrunk) {
+        const { added, removed, metaChanged, reparsed, shrunk, localOnly } = await mergeCloudGames(_lastEntries);
+        if (added || removed || metaChanged || reparsed || shrunk || localOnly) {
           const parts = [];
           if (added) parts.push(added + ' récupérée(s)');
           if (removed) parts.push(removed + ' supprimée(s) ailleurs');
           if (metaChanged) parts.push(metaChanged + ' tag(s)/favori(s) synchronisés');
           if (shrunk) parts.push(shrunk + ' log(s) compacté(s)');
+          if (localOnly) parts.push(localOnly + ' partie(s) de cet appareil absente(s) du compte (gardées — ⤴ Migrer pour les envoyer)');
           // reparsed (re-analyse suite à un bump de schéma) n'a pas de message
           // dédié mais doit rafraîchir le dashboard (ex. une partie qui n'est
           // plus masquée par un faux positif de santé).

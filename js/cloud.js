@@ -100,13 +100,60 @@
   async function fetchGamesIndex(userId) {
     const uid = userId || (currentUser && currentUser.id);
     if (!client || !uid) return [];
-    const { data, error } = await client
+    // PAGINÉ : PostgREST plafonne une réponse (max-rows, 1000 par défaut). Sans
+    // pagination, les parties au-delà manqueraient et seraient prises pour
+    // « supprimées ailleurs ».
+    return pageAll((from, to) => client
       .from('games')
       .select('game_id, my_hero, opp_hero, format, captured_at, meta')
       .eq('user_id', uid)
-      .order('captured_at', { ascending: true });
-    if (error) throw error;
-    return data || [];
+      .order('captured_at', { ascending: true })
+      .order('game_id', { ascending: true })   // ordre total → pages stables
+      .range(from, to));
+  }
+
+  // Lit TOUTES les pages d'une requête PostgREST. `query(from, to)` renvoie une
+  // promesse { data, error }. S'arrête sur une page incomplète. Toute erreur est
+  // propagée (jamais de liste tronquée silencieuse).
+  const PAGE_SIZE = 1000;
+  async function pageAll(query, pageSize) {
+    const n = pageSize || PAGE_SIZE;
+    const out = [];
+    for (let from = 0; ; from += n) {
+      const { data, error } = await query(from, from + n - 1);
+      if (error) throw error;
+      const rows = data || [];
+      for (const r of rows) out.push(r);
+      if (rows.length < n) return out;
+    }
+  }
+
+  // Réconciliation PURE bibliothèque locale ↔ compte. On ne retire une partie
+  // locale QUE si elle venait du compte (vue lors d'une synchro précédente :
+  // `seenIds`) et n'y est plus. Une partie jamais vue dans le compte (import .txt
+  // ou sauvegarde, autre compte…) est GARDÉE → `localOnly` (à proposer à l'envoi).
+  // `seenIds` null = première synchro après mise à jour → on ne retire rien.
+  function reconcile(localIds, cloudIds, seenIds) {
+    const cloud = new Set(Array.from(cloudIds || [], String));
+    const seen = seenIds ? new Set(Array.from(seenIds, String)) : null;
+    const drop = [], localOnly = [];
+    for (const raw of localIds || []) {
+      const id = String(raw);
+      if (cloud.has(id)) continue;
+      if (seen && seen.has(id)) drop.push(id);
+      else if (isCloudGameId(id)) localOnly.push(id);
+    }
+    return { drop, localOnly };
+  }
+
+  // Ids du compte vus à la dernière synchro (par utilisateur, localStorage).
+  function seenKey(uid) { return 'fab_cloud_seen_' + uid; }
+  function loadSeenIds(uid) {
+    try { const v = root.localStorage && root.localStorage.getItem(seenKey(uid)); return v ? JSON.parse(v) : null; }
+    catch (e) { return null; }
+  }
+  function saveSeenIds(uid, ids) {
+    try { root.localStorage.setItem(seenKey(uid), JSON.stringify(Array.from(ids, String))); } catch (e) { /* stockage indisponible */ }
   }
 
   // Récupère le `raw` (log brut) d'une liste d'ids, PAR LOTS (cf. RAW_BATCH) pour
@@ -382,7 +429,7 @@
   }
 
   root.Cloud = {
-    available, init, onChange, getUser, signIn, signOut, fetchGames, replayForGame, loadReplayBundle, isCloudGameId, fetchGamesIndex, fetchGamesRaw, updateMeta, updateRaw, createPairing, uploadGames, deleteGame, deleteGames, deleteAccount,
+    available, init, onChange, getUser, signIn, signOut, fetchGames, replayForGame, loadReplayBundle, isCloudGameId, fetchGamesIndex, fetchGamesRaw, reconcile, loadSeenIds, saveSeenIds, _pageAll: pageAll, updateMeta, updateRaw, createPairing, uploadGames, deleteGame, deleteGames, deleteAccount,
     // Amis
     myProfile, setDisplayName, sendFriendRequest, respondRequest, removeFriend, listFriends, pendingRequests, fetchFriendGames
   };
