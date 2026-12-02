@@ -3289,6 +3289,15 @@ eq(Parser.parse(R2.convert(r2Draw, { gameId: '1' }).raw).endStats.me.draw, true,
 const r2Mirror = JSON.parse(JSON.stringify(r2Bundle));
 r2Mirror.meta.p2HeroCardId = 'bravo'; r2Mirror.meta.p2HeroName = 'Bravo';
 assert(R2.convert(r2Mirror).raw.includes("Bob's turn 1 has begun."), 'replay→raw : miroir → pseudos');
+const r2P2 = JSON.parse(JSON.stringify(r2Bundle)); r2P2.playerID = 2;
+r2P2.files['replayState_9.txt'] = r2Final.split('\r\n').map((l, i) => i === 39 ? '2' : l).join('\r\n');
+const r2P2Rec = Parser.parse(R2.convert(r2P2, { gameId: '2' }).raw);
+eq(r2P2Rec.endStats.me.firstPlayer, true, 'stats : J2 qui commence = premier (indicateur 0/1, pas n° de joueur)');
+eq(r2P2Rec.endStats.opp.firstPlayer, false, 'stats : J1 qui ne commence pas = second');
+assert(R2.convert(r2Bundle).raw.includes('[OUVERTURE] me: Bravo | opp: Arakni'), 'replay→raw : nom du héros tiré des métadonnées');
+const r2T0 = JSON.parse(JSON.stringify(r2Bundle));
+r2T0.files['replayLog.txt'] = "Player 1 played " + r2cl('snatch_red', 'Snatch') + "\r\nPlayer 2 conceded the game.";
+eq(Parser.parse(R2.convert(r2T0, { gameId: '5' }).raw).health.ok, true, 'replay→raw : abandon au tour 0 ≠ capture du lobby (pas d\'alerte)');
 let r2Err = null; try { R2.convert(Object.assign({}, r2Bundle, { playerID: null, meta: {} })); } catch (e) { r2Err = e; }
 assert(r2Err, 'replay→raw : place inconnue → refus (pas de camp inventé)');
 

@@ -22,7 +22,8 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const SCHEMA_VERSION = 15;  // v15 : préfixe emoji retiré de `player` (« 🏳️ X conceded », « 💚 X gained N life ») → bon camp
+  const SCHEMA_VERSION = 16;  // v16 : endStats.firstPlayer = indicateur 0/1 (J2 qui commence n'était jamais « premier »)
+  // v15 : préfixe emoji retiré de `player` (« 🏳️ X conceded », « 💚 X gained N life ») → bon camp
                              // v14 : NULLE (winner = 0, « Offer/Claim Draw ») → result.draw, ni victoire ni défaite
   // v13 : partie fantôme du lobby (journal vide + stats d'une autre partie, n° vu sur l'UN OU L'AUTRE camp) → health KO
   // v12 : héros figé → forme de DÉPART (HERO FORMS) plutôt que forme finale des stats
@@ -378,7 +379,9 @@
       // Ni victoire ni défaite : won = null (sinon 0 ≠ n° de joueur → « défaite »).
       const draw = d.winner != null && Number(d.winner) === 0;
       const won = draw ? null : (d.winner != null) ? (Number(d.winner) === idN) : (d.result === 1);
-      const firstPlayer = (d.firstPlayer != null) ? (Number(d.firstPlayer) === idN) : false;
+      // firstPlayer = INDICATEUR 0/1 (SerializeGameResult : $player == $firstPlayer ? 1 : 0),
+      // pas un n° de joueur — le comparer à idN rendait faux « j'ai commencé » pour J2.
+      const firstPlayer = (d.firstPlayer != null) ? (Number(d.firstPlayer) === 1) : false;
       const turns = [];
       if (d.turnResults) {
         Object.keys(d.turnResults).forEach(k => {
@@ -927,7 +930,8 @@
       return null;
     }
     const nameSet = new Set();
-    const actionNameRe = /^([A-Za-zÀ-ÿ0-9_' .-]+?)\s+(?:played|pitched|passed|blocked with|activated|took \d+ damage|is about to take \d+ damage|auto-passed|conceded the game|gained \d+ life|undid their last action|did not sink a card)/;
+    // Virgule admise : héros « Arakni, Web of Deceit » (sinon introuvable sans en-tête de tour).
+    const actionNameRe = /^([A-Za-zÀ-ÿ0-9_',. -]+?)\s+(?:played|pitched|passed|blocked with|activated|took \d+ damage|is about to take \d+ damage|auto-passed|conceded the game|gained \d+ life|undid their last action|did not sink a card)/;
     logLines.forEach(l => {
       const th = matchTurnHeader(l);
       if (th) nameSet.add(th.player);
@@ -1551,7 +1555,10 @@
       //    capture prise sur le LOBBY (jet de dé seul) avec les stats héritées de
       //    la partie précédente — rien d'exploitable, et le n° manque dans
       //    certains payloads (filet indépendant de G).
-      if ((es.me || es.opp) && realTurns === 0)
+      //    Sans objet pour une partie générée depuis un replay (stats tirées du même
+      //    paquet) : une partie abandonnée au tour 0 est alors légitime.
+      const fromReplay = /^replay\b/.test(meta.capturedWith || '');
+      if ((es.me || es.opp) && realTurns === 0 && !fromReplay)
         flagHealth('Journal vide (aucun tour) alors que des stats de fin sont présentes — capture prise sur le lobby, stats d’une autre partie.');
     }
 

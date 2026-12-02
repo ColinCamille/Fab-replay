@@ -151,8 +151,19 @@
     return { 1: ids(1), 2: ids(2) };
   }
 
+  // Noms des cartes : journal, + héros des métadonnées (jamais nommés dans le journal
+  // s'ils ne sont pas ciblés : « Arakni, Web of Deceit » plutôt que deviné).
+  function decodeNamed(bundle) {
+    const d = RB.decode(bundle), meta = d.meta || {};
+    [1, 2].forEach(p => {
+      const id = meta['p' + p + 'HeroCardId'], nm = meta['p' + p + 'HeroName'];
+      if (id && nm && !d.names[id]) d.names[id] = nm;
+    });
+    return d;
+  }
+
   function endStats(bundle) {
-    const d = RB.decode(bundle);
+    const d = decodeNamed(bundle);
     const me = d.playerID;
     const L = lines(finalStateText(bundle));
     if (!me || L.length < 60) return null;
@@ -175,7 +186,7 @@
 
   function convert(bundle, opts) {
     opts = opts || {};
-    const d = RB.decode(bundle);
+    const d = decodeNamed(bundle);
     const meta = d.meta || {};
     const me = d.playerID, opp = me === 1 ? 2 : me === 2 ? 1 : null;
     if (!opp) throw new Error('place du joueur inconnue');
