@@ -15,7 +15,7 @@
   // l'ancien CDN CloudFront de Legend Story n'a plus d'enregistrement DNS et son
   // bucket S3 répond 403. Leurs URL « existent » mais ne chargent pas → fond vide
   // (surtout les full-arts Marvel « -MV_BACK » des héros). On les ignore partout.
-  const DEAD_IMG_HOST = /^https?:\/\/(d2wlb52bya4y8z\.cloudfront\.net|legendstory-production-s3-public\.s3\.amazonaws\.com)\//i;
+  const DEAD_IMG_HOST = /^https?:\/\/(d2wlb52bya4y8z|dhhim4ltzu1pj)\.cloudfront\.net\//i;
   const isLiveUrl = u => typeof u === 'string' && !DEAD_IMG_HOST.test(u);
 
   const cardMetaCache = (function () {
@@ -198,7 +198,7 @@
   // carte du CDN Talishar (héros absents de goagain : Dr. Mortimer, Zane…). Cache dédié.
   // Version de cache : à bumper quand la logique de choix d'image héros change,
   // pour invalider les entrées mémorisées dans le navigateur.
-  const HERO_IMG_CACHE_V = 'fa7';
+  const HERO_IMG_CACHE_V = 'fa8';
   const TALISHAR_IMG = 'https://images.talishar.net/public/cardimages/english/';
   // Identifiant Talishar d'un héros à partir de son nom : minuscules, accents et
   // ponctuation retirés, espaces → « _ » (« Dr. Mortimer, Blight of the Pits » →
@@ -235,12 +235,21 @@
   }
   // Mots « vides » ignorés pour comparer des noms de héros multi-formes.
   const HERO_STOP = new Set(['the', 'of', 'and', 'a', 'de', 'le', 'la', 'du', 'des']);
-  const heroTokens = s => String(s || '').toLowerCase().split(/[^a-z0-9]+/).filter(t => t && !HERO_STOP.has(t));
-  const stripName = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');   // ignore ponctuation/espaces/casse
-  async function resolveHeroCardImage(name) {
-    if (!name) return null;
+  // Accents et lettres nordiques ramenés à l'ASCII (« Jarl Vetreiði » = « Jarl Vetreidi »).
+  const asciiName = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ð/gi, 'd').replace(/æ/gi, 'ae').toLowerCase();
+  const heroTokens = s => asciiName(s).split(/[^a-z0-9]+/).filter(t => t && !HERO_STOP.has(t));
+  const stripName = s => asciiName(s).replace(/[^a-z0-9]/g, '');   // ignore ponctuation/espaces/casse/accents
+  // Requêtes en cours : un même héros affiché 30 fois (historique) ne lance
+  // qu'UNE résolution (sinon des centaines d'appels goagain à froid).
+  const heroInflight = {};
+  function resolveHeroCardImage(name) {
+    if (!name) return Promise.resolve(null);
     const key = 'H:' + HERO_IMG_CACHE_V + ':' + name;
-    if (cardMetaCache[key]) return cardMetaCache[key].image;
+    if (cardMetaCache[key]) return Promise.resolve(cardMetaCache[key].image);
+    if (!heroInflight[key]) heroInflight[key] = resolveHeroUncached(name, key);
+    return heroInflight[key];
+  }
+  async function resolveHeroUncached(name, key) {
     let list = [], apiOk = true;
     try {
       // On requête sur le NOM DE BASE (1er mot) : plus fiable que le nom complet
@@ -252,33 +261,32 @@
       if (!res.ok) throw new Error('http ' + res.status);
       const json = await res.json();
       // /hero/i (et pas === 'Hero') → on garde AUSSI les « Demi-Hero » (formes
-      // transformées d'Arakni : Black Widow, Funnel Web…), sinon elles étaient
-      // exclues et on retombait sur la forme de base (jeune Arakni).
+      // transformées d'Arakni : Black Widow, Funnel Web…).
       list = (json.data || json.cards || json.results || []).filter(c => !c.types || (c.types || []).some(t => /hero/i.test(t)));
     } catch (e) { apiOk = false; }
     const target = stripName(name);
-    // 1) correspondance EXACTE (ponctuation ignorée). 2) sinon, la forme qui
-    // partage le PLUS de mots DISTINCTIFS avec le nom cible (« tarantula »,
-    // « marionette »…) — évite de retomber sur la forme de base « Arakni » via
-    // un simple préfixe. 3) sinon 1re carte.
-    let best = list.find(c => stripName(c.name) === target);
-    if (!best && list.length) {
-      const tgt = heroTokens(name);
-      let bestScore = 0;
-      for (const c of list) {
-        const ct = new Set(heroTokens(c.name));
-        const score = tgt.filter(t => ct.has(t)).length;
-        if (score > bestScore) { bestScore = score; best = c; }
-      }
-      if (!best) best = list[0];
+    // 1) correspondance EXACTE (ponctuation ignorée).
+    const exact = list.find(c => stripName(c.name) === target);
+    // 2) à défaut, une forme qui contient TOUS les mots distinctifs du nom (hors
+    // 1er mot, commun à toutes les formes) : « Kayo Underhanded Cheat » → « Kayo,
+    // Underhanded Cheat ». Jamais une forme voisine ni la 1re carte venue
+    // (Dr. Mortimer affichait Cindra) : mieux vaut pas d'image qu'une fausse.
+    let near = null;
+    const tgt = heroTokens(name).slice(1);
+    if (!exact && tgt.length) {
+      near = list.find(c => { const ct = new Set(heroTokens(c.name)); return tgt.every(t => ct.has(t)); }) || null;
     }
-    // Candidats par priorité : full art (face _BACK des Marvel) → face Marvel →
-    // autres illustrations → carte du CDN Talishar. On garde la 1re qui charge.
+    // Candidats par priorité : forme exacte goagain (full art → Marvel → autres
+    // impressions) → carte du CDN Talishar (identifiant exact tiré du nom) →
+    // forme approchée goagain. On garde la 1re qui charge VRAIMENT (certains
+    // fichiers d'un hôte vivant répondent 403).
     const cands = [];
-    const push = u => { if (u && cands.indexOf(u) < 0) cands.push(u); };
-    if (best) { push(findFullArtImageUrl(best)); push(findMarvelImageUrl(best)); allImageUrls(best).forEach(push); }
+    const push = u => { if (u && isLiveUrl(u) && cands.indexOf(u) < 0) cands.push(u); };
+    const addCard = c => { if (c) { push(findFullArtImageUrl(c)); push(findMarvelImageUrl(c)); allImageUrls(c).forEach(push); } };
+    addCard(exact);
     const tid = talisharHeroId(name);
     if (tid) push(TALISHAR_IMG + tid + '.webp');
+    addCard(near);
     for (const u of cands) {
       if (await probeImage(u)) {
         // goagain injoignable → image Talishar de secours, non mémorisée (on
@@ -287,7 +295,7 @@
         return u;
       }
     }
-    return null;   // rien ne charge (hors ligne ?) : pas mémorisé, on retentera
+    return null;   // rien ne charge (hors ligne ?) : pas mémorisé, on retentera au prochain chargement
   }
 
   // ============================================================

@@ -3341,6 +3341,22 @@ async function heroImageTests() {
   eq(await CI.resolveHeroCardImage('Fang, Dracai of Blades'), LIVE, 'images : héros → 1re image vivante');
   global.fetch = async () => ({ ok: true, json: async () => ({ data: [] }) });
   eq(await CI.resolveHeroCardImage('Zane, Broadly Beloved'), 'https://images.talishar.net/public/cardimages/english/zane_broadly_beloved.webp', 'images : héros absent de goagain → CDN Talishar');
+  eq(CI.isLiveUrl('https://dhhim4ltzu1pj.cloudfront.net/media/images/HVY001.width-450.png'), false, 'images : 2e CDN CloudFront mort');
+  eq(CI.isLiveUrl('https://legendstory-production-s3-public.s3.amazonaws.com/media/cards/large/PEN141.webp'), true, 'images : S3 Legend Story = vivant (testé par fichier)');
+  // Jamais le héros d'à côté : sans correspondance, CDN Talishar (pas « Cindra » pour Dr. Mortimer).
+  const cindra = { name: 'Cindra, Dracai of Retribution', types: ['Hero'], printings: [{ image_url: LIVE }] };
+  global.fetch = async () => ({ ok: true, json: async () => ({ data: [cindra] }) });
+  eq(await CI.resolveHeroCardImage('Dr. Mortimer, Blight of the Pits'), 'https://images.talishar.net/public/cardimages/english/dr_mortimer_blight_of_the_pits.webp', 'images : pas de héros voisin, repli Talishar');
+  // Nom sans ponctuation ni accent → même forme goagain.
+  const jarl = { name: 'Jarl Vetreidi', types: ['Hero'], printings: [{ image_url: LIVE.replace('HER134', 'JARL') }] };
+  global.fetch = async () => ({ ok: true, json: async () => ({ data: [jarl] }) });
+  eq(await CI.resolveHeroCardImage('Jarl Vetreiði'), LIVE.replace('HER134', 'JARL'), 'images : ð = d pour la correspondance exacte');
+  // Une seule requête goagain pour un héros affiché plusieurs fois en même temps.
+  let calls = 0;
+  global.fetch = async () => { calls++; return { ok: true, json: async () => ({ data: [card] }) }; };
+  const names = ['Kano', 'Kano', 'Kano'];
+  await Promise.all(names.map(n => CI.resolveHeroCardImage(n)));
+  eq(calls, 1, 'images : requêtes héros dédoublonnées');
   global.self = saved.self; global.fetch = saved.fetch; global.localStorage = saved.ls;
 }
 
