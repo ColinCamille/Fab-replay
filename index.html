@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chain Replay — Analyseur de parties FaB (Talishar)</title>
-<link rel="stylesheet" href="css/style.css?v=239">
+<link rel="stylesheet" href="css/style.css?v=240">
 </head>
 <body>
 
@@ -135,21 +135,21 @@
 <!-- Modules partagés (ordre important : le parseur d'abord).
      ?v=N = cache-bust : à bumper quand on modifie le CSS ou un module JS,
      pour forcer navigateurs (surtout mobiles) à recharger au lieu du cache. -->
-<script src="talishar-parser.js?v=239"></script>
-<script src="js/images.js?v=239"></script>
-<script src="js/db.js?v=239"></script>
-<script src="js/sync.js?v=239"></script>
-<script src="js/replay.js?v=239"></script>
-<script src="js/boardreplay.js?v=239"></script>
-<script src="js/replaybundle.js?v=239"></script>
-<script src="js/replay2raw.js?v=239"></script>
-<script src="js/dashboard.js?v=239"></script>
-<script src="js/ui.js?v=239"></script>
+<script src="talishar-parser.js?v=240"></script>
+<script src="js/images.js?v=240"></script>
+<script src="js/db.js?v=240"></script>
+<script src="js/sync.js?v=240"></script>
+<script src="js/replay.js?v=240"></script>
+<script src="js/boardreplay.js?v=240"></script>
+<script src="js/replaybundle.js?v=240"></script>
+<script src="js/replay2raw.js?v=240"></script>
+<script src="js/dashboard.js?v=240"></script>
+<script src="js/ui.js?v=240"></script>
 <!-- Backend Supabase (option C) : login lien magique + parties privées.
      Additif : sans connexion, l'app fonctionne comme avant. -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="js/cloud-config.js?v=239"></script>
-<script src="js/cloud.js?v=239"></script>
+<script src="js/cloud-config.js?v=240"></script>
+<script src="js/cloud.js?v=240"></script>
 
 <script>
 // ============================================================
@@ -192,12 +192,24 @@
   let stagedFiles = [];   // fichiers déposés/choisis, lus au moment de l'import
 
   // ---------- Routeur ----------
+  // Position du tableau de bord (défilement + parties chargées de l'historique)
+  // mémorisée à l'ouverture d'une partie, rendue au retour. Les filtres, eux,
+  // vivent dans l'état du tableau de bord (jamais reconstruit entre-temps).
+  let _dashPos = null;
   function showView(name) {
     // Hors replay : la lecture automatique de la Table s'arrête (sinon son
     // minuteur tourne en arrière-plan).
     if (name !== 'replay' && window.BoardReplay && window.BoardReplay.stop) window.BoardReplay.stop($('#boardReplay'));
+    const wasDash = $('#dashboardView').classList.contains('active');
     $('#dashboardView').classList.toggle('active', name === 'dashboard');
     $('#replayView').classList.toggle('active', name === 'replay');
+    if (name === 'dashboard' && !wasDash && _dashPos && _dashPos.friend === (_friendCtx ? _friendCtx.id : null)) {
+      const pos = _dashPos; _dashPos = null;
+      if (pos.hist && window.Dashboard.setHistState) window.Dashboard.setHistState(pos.hist);
+      window.scrollTo(0, pos.y);
+      requestAnimationFrame(() => window.scrollTo(0, pos.y));   // après mise en page (images, polices)
+      return;
+    }
     window.scrollTo(0, 0);
   }
 
@@ -292,6 +304,10 @@
   // le bouton/geste Retour revient au tableau de bord au lieu de quitter le site.
   // `fromHistory` : appel depuis popstate (l'entrée existe déjà).
   function openGame(entry, fromHistory) {
+    // Depuis le tableau de bord : on note où on en était (avant tout défilement).
+    if ($('#dashboardView').classList.contains('active')) {
+      _dashPos = { y: window.scrollY, hist: window.Dashboard && window.Dashboard.getHistState ? window.Dashboard.getHistState() : null, friend: _friendCtx ? _friendCtx.id : null };
+    }
     _openedEntries.set(String(entry.gameId), entry);
     _openRaw = entry.raw || null; _openId = entry.gameId || null;
     _openHasRaw = !!(_openRaw || entry.hasRaw);

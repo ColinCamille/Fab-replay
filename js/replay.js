@@ -68,6 +68,13 @@
       goTurn(currentTurnIndex + (e.key === 'ArrowLeft' ? -1 : 1));
     });
     $('#detailToggle').addEventListener('change', e => { showTechnical = e.target.checked; renderTurn(); });
+    // Stats : le détail d'une carte de stat est dans son infobulle (title), que le
+    // toucher n'affiche pas → un tap (ou un clic) le montre en bandeau.
+    const sg = $('#tab-stats');
+    if (sg) sg.addEventListener('click', e => {
+      const c = e.target.closest('.stat-card[title]');
+      if (c && root.Dashboard && root.Dashboard.toast) root.Dashboard.toast(c.getAttribute('title'), 4500);
+    });
 
     // Courbe de vie interactive : survol = repère + infobulle ; clic/tap = navigation au tour.
     const holder = $('#curveHolder');
@@ -1437,7 +1444,7 @@
 
       const box = document.createElement('div');
       box.id = 'offExtra';
-      let html = '<div class="off-note">Les chiffres <b>« (réel) »</b> viennent de la courbe de vie. Les autres sont ceux de <b>Talishar</b> — « Dégâts infligés (combat) » = combat seul, hors arcanique. Survole une carte pour le détail.</div>';
+      let html = '<div class="off-note">Les chiffres <b>« (réel) »</b> viennent de la courbe de vie. Les autres sont ceux de <b>Talishar</b> — « Dégâts infligés (combat) » = combat seul, hors arcanique. Survole ou touche une carte pour son détail.</div>';
 
       // Graphes par tour façon Talishar (montés ensuite car interactifs) :
       // « Valeur par tour » et « Échange de pression » (Menacé vs Subi).

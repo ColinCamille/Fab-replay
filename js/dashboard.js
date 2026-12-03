@@ -388,6 +388,9 @@
     tab: 'stats', sub: 'overview', res: 'all', fav: false, q: '',
     cardQ: '', cardMode: 'total', cardCap: 20, cardSort: { key: 'played', dir: 'desc' }, cwlMin: 3,
     muSort: 'games', badOpen: false,
+    // Historique chargé par tranches (18 000 px sur iPhone d'un coup) ; remis à
+    // HIST_PAGE quand les filtres changent (histKey).
+    histLimit: 40, histKey: '',
     // Mode sélection de l'historique (suppression multiple) : ids cochés + ancre du Maj+clic.
     selMode: false, sel: new Set(), selAnchor: null
   };
@@ -864,7 +867,7 @@
   function gcardHTML(e) {
     const rec = e.record, me = myHeroOf(rec) || '?', op = oppHeroOf(rec) || '?', o = outcome(rec), dr = isDraw(rec), cls = verdictCls(o, dr);
     const sub = [formatLabel(rec.format), fmtDate(dateOf(rec)), turnsOf(rec) + ' t', firstPlayerOf(rec) === false ? '2e' : (firstPlayerOf(rec) ? 'init.' : null)].filter(Boolean).concat(isVsAI(rec) ? ['🤖'] : []).join(' · ');
-    return '<div class="gcard ' + cls + (e.favorite ? ' isfav' : '') + selCls(e) + '" data-id="' + esc2(e.gameId) + '"><div class="duo">' + avatarHTML(me, 'mini') + avatarHTML(op, 'mini opp') + '</div>' +
+    return '<div class="gcard ' + cls + (e.favorite ? ' isfav' : '') + selCls(e) + '" data-id="' + esc2(e.gameId) + '" tabindex="0" aria-label="' + esc2(me + ' contre ' + op + ', ' + verdictLbl(o, dr).replace(/<[^>]*>/g, '') + ', ' + sub) + '"><div class="duo">' + avatarHTML(me, 'mini') + avatarHTML(op, 'mini opp') + '</div>' +
       '<div class="body"><div class="mu" title="' + esc2(me + ' vs ' + op) + '"><span class="me">' + esc2(me) + '</span><span class="vs">vs</span><span class="op">' + esc2(op) + '</span></div>' +
       '<div class="gsub">' + esc2(sub) + '</div>' + tagsRowHTML(e) + '</div>' +
       '<div class="verdict ' + cls + '">' + verdictLbl(o, dr) + '</div>' +
@@ -890,11 +893,45 @@
     const hc = D.getElementById('hxHistCount'); if (hc) hc.textContent = '(' + _A.kept.length + ')';
     renderSelBar(gs);
     if (!gs.length) { list.innerHTML = '<div class="empty">Aucune partie ne correspond.</div>'; return; }
+    // Chargement progressif : on n'affiche que les `histLimit` premières parties
+    // (filtres/recherche changés → on repart d'une page).
+    const key = [state.hero, state.format, state.opp, state.period, state.includeAI, state.tag, state.res, state.fav, state.q].join('|');
+    if (key !== state.histKey) { state.histKey = key; state.histLimit = HIST_PAGE; }
+    const shown = gs.slice(0, state.histLimit), rest = gs.length - shown.length;
     const grp = {}, order = [];
-    gs.forEach(e => { const k = new Date(dateOf(e.record)).toDateString(); if (!grp[k]) { grp[k] = []; order.push(k); } grp[k].push(e); });
+    shown.forEach(e => { const k = new Date(dateOf(e.record)).toDateString(); if (!grp[k]) { grp[k] = []; order.push(k); } grp[k].push(e); });
     list.innerHTML = order.map(k => { const a = grp[k], ww = a.filter(e => outcome(e.record) === true).length, ll = a.filter(e => outcome(e.record) === false).length;
-      return '<div class="daygroup"><div class="dayhead"><span>' + esc2(fmtDay(dateOf(a[0].record))) + '</span><span>' + ww + 'V · ' + ll + 'D</span></div>' + a.map(gcardHTML).join('') + '</div>'; }).join('');
+      return '<div class="daygroup"><div class="dayhead"><span>' + esc2(fmtDay(dateOf(a[0].record))) + '</span><span>' + ww + 'V · ' + ll + 'D</span></div>' + a.map(gcardHTML).join('') + '</div>'; }).join('') +
+      (rest > 0 ? '<button class="hx-more" id="hxMore">Afficher ' + Math.min(rest, HIST_PAGE) + ' parties de plus <span class="muted">(' + rest + ' restante' + (rest > 1 ? 's' : '') + ')</span></button>' : '');
     hydrateBg(list);
+    watchMore();
+  }
+  const HIST_PAGE = 40;
+  function showMore() { state.histLimit += HIST_PAGE; renderHistory(); }
+  // Défilement infini : le bouton « Afficher plus » se déclenche tout seul quand
+  // il approche du bas de l'écran (il reste cliquable / atteignable au clavier).
+  let _moreObs = null;
+  function watchMore() {
+    if (_moreObs) { _moreObs.disconnect(); _moreObs = null; }
+    const b = D.getElementById('hxMore');
+    if (!b || typeof IntersectionObserver !== 'function') return;
+    _moreObs = new IntersectionObserver(es => {
+      if (!es.some(x => x.isIntersecting)) return;
+      const pv = D.getElementById('hxPanelHist');
+      if (pv && !pv.offsetParent) return;   // onglet/vue masqué : on n'empile pas
+      showMore();
+    }, { rootMargin: '600px 0px' });
+    _moreObs.observe(b);
+  }
+  // Position de l'historique (pour la retrouver au retour d'une partie) : nombre
+  // de parties affichées, rendu à l'identique avant de re-défiler.
+  // Sur PC, la liste défile DANS son panneau (#hxList) : on garde aussi ce défilement.
+  function getHistState() { const l = D.getElementById('hxList'); return { limit: state.histLimit, listTop: l ? l.scrollTop : 0 }; }
+  function setHistState(st) {
+    if (!st) return;
+    if (st.limit > state.histLimit) { state.histLimit = st.limit; if (_built) renderHistory(); }
+    const l = D.getElementById('hxList');
+    if (l && st.listTop) { l.scrollTop = st.listTop; requestAnimationFrame(() => { l.scrollTop = st.listTop; }); }
   }
 
   // ---------- Sélection multiple (suppression groupée) ----------
@@ -1056,7 +1093,7 @@
         '<form class="taged-add" id="tagedForm">' +
           '<input id="tagedInput" list="hxTagList" placeholder="Ajouter un tag… (ex. gone, spell)" maxlength="40" autocomplete="off">' +
           '<button type="submit">Ajouter</button></form>' +
-        '<div class="taged-hint">Entrée pour ajouter · clique un tag pour le retirer.</div>' +
+        '<div class="taged-hint">Entrée pour ajouter · touche un tag pour le retirer.</div>' +
       '</div>';
     D.body.appendChild(back);
     const chipsEl = back.querySelector('#tagedChips'), input = back.querySelector('#tagedInput');
@@ -1197,7 +1234,16 @@
     host.querySelector('#hxSelNone').addEventListener('click', () => { state.sel.clear(); state.selAnchor = null; renderHistory(); });
     host.querySelector('#hxSelAll').addEventListener('click', () => { histList().forEach(e => state.sel.add(String(e.gameId))); renderHistory(); });
     host.querySelector('#hxSelDel').addEventListener('click', deleteSelected);
+    host.querySelector('#hxList').addEventListener('keydown', e => {
+      // Clavier : Entrée (ou Espace) sur une ligne de partie = l'ouvrir
+      // (ou la cocher en mode sélection). Les boutons internes gardent la main.
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const it = e.target.closest('.gcard[data-id]');
+      if (!it || e.target !== it) return;
+      e.preventDefault(); it.click();
+    });
     host.querySelector('#hxList').addEventListener('click', e => {
+      if (e.target.closest('#hxMore')) { showMore(); return; }
       if (state.selMode) {
         const it = e.target.closest('[data-id]');
         if (it) { e.preventDefault(); toggleSel(it.dataset.id, e.shiftKey); }
@@ -1249,6 +1295,6 @@
   function refresh() { if (_built) renderAll(); }
 
   // Exports : cœur d'agrégation (Node + navigateur) + API de rendu (navigateur).
-  root.Dashboard = { aggregate, cardCellValue, searchKey, trendVerdict, rollingTrend, sortMatchups, formatLabel, toast, outcome, oppHeroOf, dateOf, mount, refresh, getHero: function () { return state.hero; }, applyHeroTheme: themeFor, restoreTheme: function () { themeFor(state.hero); } };
+  root.Dashboard = { aggregate, cardCellValue, searchKey, trendVerdict, rollingTrend, sortMatchups, formatLabel, toast, outcome, oppHeroOf, dateOf, mount, refresh, getHistState, setHistState, getHero: function () { return state.hero; }, applyHeroTheme: themeFor, restoreTheme: function () { themeFor(state.hero); } };
   if (typeof module === 'object' && module.exports) module.exports = root.Dashboard;
 })(typeof self !== 'undefined' ? self : this);
