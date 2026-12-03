@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chain Replay — Analyseur de parties FaB (Talishar)</title>
-<link rel="stylesheet" href="css/style.css?v=240">
+<link rel="stylesheet" href="css/style.css?v=241">
 </head>
 <body>
 
@@ -115,10 +115,10 @@
   <div class="tools-row">
     <button class="lib-btn" id="importToggle" aria-expanded="false" aria-controls="importPanel" title="Importer un log .txt à la main (les parties arrivent normalement toutes seules via le grabber de replays)">⤒ Importer un log</button>
     <button class="lib-btn" id="syncBtn">☁ Synchro GitHub</button>
-    <button class="lib-btn" id="exportBtn" title="Télécharger une copie de secours (.json) des parties de cet appareil">⤓ Sauvegarde locale (.json)</button>
+    <button class="lib-btn" id="exportBtn" title="Télécharger une copie de secours des parties de cet appareil : logs bruts seulement (compressés), les analyses se refont à la restauration">⤓ Sauvegarde locale</button>
     <button class="lib-btn" id="importBtn" title="Recharger une sauvegarde .json sur cet appareil (les doublons sont fusionnés)">⤒ Restaurer une sauvegarde</button>
-    <input type="file" id="importInput" accept=".json,application/json" hidden>
-    <span class="lib-hint" id="libHint">Connecté à ton compte, tes parties sont sur tous tes appareils ; la sauvegarde <strong>.json</strong> est une copie de secours locale.</span>
+    <input type="file" id="importInput" accept=".json,.gz,application/json,application/gzip" hidden>
+    <span class="lib-hint" id="libHint">Connecté à ton compte, tes parties sont sur tous tes appareils ; la sauvegarde locale (logs bruts compressés) est une copie de secours.</span>
   </div>
   <div class="import-panel" id="importPanel" hidden>
     <div class="dropzone" id="dropzone">
@@ -135,21 +135,21 @@
 <!-- Modules partagés (ordre important : le parseur d'abord).
      ?v=N = cache-bust : à bumper quand on modifie le CSS ou un module JS,
      pour forcer navigateurs (surtout mobiles) à recharger au lieu du cache. -->
-<script src="talishar-parser.js?v=240"></script>
-<script src="js/images.js?v=240"></script>
-<script src="js/db.js?v=240"></script>
-<script src="js/sync.js?v=240"></script>
-<script src="js/replay.js?v=240"></script>
-<script src="js/boardreplay.js?v=240"></script>
-<script src="js/replaybundle.js?v=240"></script>
-<script src="js/replay2raw.js?v=240"></script>
-<script src="js/dashboard.js?v=240"></script>
-<script src="js/ui.js?v=240"></script>
+<script src="talishar-parser.js?v=241"></script>
+<script src="js/images.js?v=241"></script>
+<script src="js/db.js?v=241"></script>
+<script src="js/sync.js?v=241"></script>
+<script src="js/replay.js?v=241"></script>
+<script src="js/boardreplay.js?v=241"></script>
+<script src="js/replaybundle.js?v=241"></script>
+<script src="js/replay2raw.js?v=241"></script>
+<script src="js/dashboard.js?v=241"></script>
+<script src="js/ui.js?v=241"></script>
 <!-- Backend Supabase (option C) : login lien magique + parties privées.
      Additif : sans connexion, l'app fonctionne comme avant. -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="js/cloud-config.js?v=240"></script>
-<script src="js/cloud.js?v=240"></script>
+<script src="js/cloud-config.js?v=241"></script>
+<script src="js/cloud.js?v=241"></script>
 
 <script>
 // ============================================================
@@ -441,21 +441,38 @@
     }).observe(libHint, { childList: true, characterData: true, subtree: true });
   })();
 
-  function downloadJson(filename, obj) {
-    const blob = new Blob([JSON.stringify(obj)], { type: 'application/json' });
+  // Sauvegarde LÉGÈRE : logs bruts seuls (source de vérité ; les records se
+  // re-parsent à la restauration) + tags/favoris, compressée en gzip quand le
+  // navigateur sait le faire. ~10× à 50× plus petite que l'ancien export complet.
+  async function gzipBlob(text) {
+    if (typeof CompressionStream !== 'function') return null;
+    try { return await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).blob(); }
+    catch (e) { console.error(e); return null; }
+  }
+  async function readBackupFile(file) {
+    const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+    if (head[0] === 0x1f && head[1] === 0x8b) {   // gzip
+      if (typeof DecompressionStream !== 'function') throw new Error('Ce navigateur ne sait pas lire les sauvegardes compressées (.gz).');
+      return await new Response(file.stream().pipeThrough(new DecompressionStream('gzip'))).text();
+    }
+    return await file.text();
+  }
+  exportBtn.addEventListener('click', async () => {
+    libHint.textContent = 'Préparation de la sauvegarde…';
+    const backup = await window.FabDB.exportLight();
+    if (!backup.count) { libHint.textContent = ''; uiAlert('Aucune partie à exporter pour l’instant.'); return; }
+    const stamp = (backup.exportedAt || new Date().toISOString()).slice(0, 10);
+    const json = JSON.stringify(backup);
+    const gz = await gzipBlob(json);
+    const blob = gz || new Blob([json], { type: 'application/json' });
+    const name = 'fab-library-' + stamp + (gz ? '.json.gz' : '.json');
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url; a.download = filename;
+    a.href = url; a.download = name;
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
-  exportBtn.addEventListener('click', async () => {
-    const backup = await window.FabDB.exportAll();
-    if (!backup.count) { uiAlert('Aucune partie à exporter pour l’instant.'); return; }
-    const stamp = (backup.exportedAt || new Date().toISOString()).slice(0, 10);
-    downloadJson('fab-library-' + stamp + '.json', backup);
-    libHint.textContent = backup.count + ' partie(s) exportée(s) → fab-library-' + stamp + '.json';
+    const mo = (blob.size / 1048576);
+    libHint.textContent = backup.count + ' partie(s) sauvegardée(s) → ' + name + ' (' + (mo < 1 ? Math.max(1, Math.round(blob.size / 1024)) + ' Ko' : mo.toFixed(1) + ' Mo') + ').';
   });
 
   importBtn.addEventListener('click', () => importInput.click());
@@ -464,15 +481,17 @@
     const file = e.target.files && e.target.files[0];
     if (!file) return;
     try {
-      const text = await file.text();
+      const text = await readBackupFile(file);
       const data = JSON.parse(text);
-      const res = await window.FabDB.importEntries(data);
+      const res = await window.FabDB.importEntries(data, {
+        onProgress: (i, n) => { if (n > 10) libHint.textContent = 'Restauration… ' + i + '/' + n; }
+      });
       // Connecté : la sauvegarde rejoint aussi le compte (sinon elle n'existerait
       // que sur cet appareil). Échec d'envoi = parties gardées en local.
       let sent = 0, sendErr = null;
       if (res.imported && window.Cloud && window.Cloud.getUser && window.Cloud.getUser()) {
         try {
-          const list = uploadListFrom(window.FabDB.normalizeImport(data));
+          const list = uploadListFrom(res.entries || []);
           if (list.length) sent = await window.Cloud.uploadGames(list);
         } catch (err) { console.error(err); sendErr = err; }
       }
@@ -485,7 +504,7 @@
       if (!res.imported) uiAlert('Aucune partie valide trouvée dans ce fichier.');
     } catch (err) {
       console.error(err);
-      uiAlert('Import impossible : fichier .json illisible ou invalide.');
+      uiAlert('Import impossible : ' + (err && err.message && /navigateur/.test(err.message) ? err.message : 'fichier de sauvegarde illisible ou invalide.'));
     } finally {
       importInput.value = '';
     }

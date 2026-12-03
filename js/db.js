@@ -397,6 +397,7 @@
       if (!g || typeof g !== 'object') continue;
       if (g.gameId && g.record) { out.push(g); continue; }   // entrée déjà formée
       if (g.record) { out.push(toEntry(g.record, g.raw)); continue; } // à reconstruire
+      if (g.raw) { const e = entryFromRaw(g); if (e) out.push(e); continue; }   // export léger : re-parse
       // sinon : pas de record → inexploitable, on ignore
     }
     return out;
@@ -415,26 +416,95 @@
     return buildExport(full);
   }
 
+  // ---------- Export LÉGER : seulement les logs bruts (source de vérité) ----------
+  // Le record se re-parse à l'import (il pèse l'essentiel des ~200 Mo de l'export
+  // complet). On garde les métadonnées utilisateur (tags, favori, dates) et un
+  // petit « indice » d'identité : pseudo choisi à la main pour un vieux log sans
+  // META, héros complétés depuis le compte quand le parseur ne les a pas lus →
+  // réimport SANS PERTE. Une partie sans log brut (très ancienne) part entière.
+  function buildLightExport(entries) {
+    const games = (entries || []).map(e => {
+      if (!e || !e.raw) return e;
+      const rec = e.record || {}, pl = rec.players || {};
+      const g = { gameId: e.gameId, raw: e.raw };
+      ['tags', 'favorite', 'metaUpdatedAt', 'capturedAt', 'gameDate', 'savedAt'].forEach(k => { if (e[k] != null && !(Array.isArray(e[k]) && !e[k].length)) g[k] = e[k]; });
+      g.hint = { me: rec.myName || null, meHero: (pl.me && pl.me.hero) || null, oppHero: (pl.opp && pl.opp.hero) || null };
+      return g;
+    });
+    return { app: 'fab', kind: 'library-raw', version: 2, exportedAt: new Date().toISOString(), count: games.length, games: games };
+  }
+  async function exportLight() {
+    const entries = await getAllEntries();
+    const full = [];
+    for (const e of entries) {
+      if (e.raw || !e.hasRaw) { full.push(e); continue; }
+      const raw = await getRaw(e.gameId);
+      full.push(raw ? Object.assign({}, e, { raw: raw }) : e);
+    }
+    return buildLightExport(full);
+  }
+  // Même identité que l'app (index.html → reresolveIdentity) pour un pseudo
+  // choisi à la main sur un vieux log sans META.
+  function applyIdentity(g, me) {
+    if (!me || g.myName === me || !Array.isArray(g.playersList) || g.playersList.indexOf(me) < 0) return g;
+    const opp = g.playersList.find(p => p !== me) || null;
+    g.myName = me; g.oppName = opp;
+    (g.turns || []).forEach(t => { t.side = t.player === me ? 'me' : (t.player === opp ? 'opp' : null); });
+    if (g.result && !g.result.draw) { g.result.iWon = g.result.winner === me; g.result.loser = g.result.winner === me ? opp : me; }
+    if (g.players && g.players.me) g.players.me.name = me;
+    if (g.players && g.players.opp) g.players.opp.name = opp;
+    return g;
+  }
+  // Entrée « légère » ({gameId, raw, …}) → entrée complète (re-parse du log).
+  function entryFromRaw(g) {
+    let P = root.TalisharParser;
+    if (!P && typeof require === 'function') { try { P = require('../talishar-parser.js'); } catch (e) { P = null; } }   // Node (tests)
+    if (!P || !g || !g.raw) return null;
+    let rec;
+    try { rec = P.parse(g.raw); } catch (e) { return null; }
+    const h = g.hint || {};
+    if (h.me && rec.myName !== h.me) applyIdentity(rec, h.me);   // pseudo choisi à la main
+    if (rec.players) {
+      if (rec.players.me && !rec.players.me.hero && h.meHero) rec.players.me.hero = h.meHero;
+      if (rec.players.opp && !rec.players.opp.hero && h.oppHero) rec.players.opp.hero = h.oppHero;
+    }
+    const e = toEntry(rec, g.raw);
+    if (g.gameId) e.gameId = String(g.gameId);
+    if (!e.oppHero && rec.players && rec.players.opp) e.oppHero = rec.players.opp.hero || null;
+    ['tags', 'favorite', 'metaUpdatedAt', 'capturedAt', 'gameDate', 'savedAt'].forEach(k => { if (g[k] != null) e[k] = g[k]; });
+    return e;
+  }
+
   // Fusionne (upsert par gameId) une sauvegarde dans la bibliothèque locale.
   // opts.replace = true → vide d'abord la bibliothèque. Retourne un bilan.
+  // Une partie à la fois (l'export léger re-parse chaque log) : l'interface
+  // reste vivante et opts.onProgress(i, n) peut afficher l'avancement.
+  // Renvoie aussi les entrées importées (avec leur log brut) pour l'envoi au compte.
   async function importEntries(data, opts) {
     opts = opts || {};
     const rawList = Array.isArray(data) ? data
       : (data && Array.isArray(data.games)) ? data.games
       : (data ? [data] : []);
-    const entries = normalizeImport(data);
     if (opts.replace) await clearAll();
     let imported = 0;
-    for (const e of entries) {
-      try { await putEntry(e); unmarkDeleted(e.gameId); imported++; }   // restauration volontaire → lève la pierre tombale
-      catch (err) { console.error(err); }
+    const done = [];
+    for (let i = 0; i < rawList.length; i++) {
+      const e = normalizeImport([rawList[i]])[0];
+      if (e) {
+        try { await putEntry(e); unmarkDeleted(e.gameId); imported++; done.push(e); }   // restauration volontaire → lève la pierre tombale
+        catch (err) { console.error(err); }
+      }
+      if (opts.onProgress && (i % 10 === 9 || i === rawList.length - 1)) {
+        opts.onProgress(i + 1, rawList.length);
+        await new Promise(r => setTimeout(r, 0));
+      }
     }
-    return { imported, skipped: Math.max(0, rawList.length - imported) };
+    return { imported, skipped: Math.max(0, rawList.length - imported), entries: done };
   }
 
   root.FabDB = {
     open, keyFor, putGame, getAllEntries, getEntry, getMeta, getRaw, removeGame, dropGame, count, clearAll,
-    putEntry, buildExport, normalizeImport, exportAll, importEntries,
+    putEntry, buildExport, normalizeImport, exportAll, importEntries, buildLightExport, exportLight, entryFromRaw,
     markDeleted, unmarkDeleted, isDeleted, deletedIds, clearDeleted,
     normalizeTags, setMeta, applyCloudMeta, slimEntry, migrateRaws, needsRawMigration
   };

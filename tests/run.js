@@ -3699,6 +3699,47 @@ console.log('Audit lot 5 (statistiques) —');
   eq(BR.startStepForTurn(tl, 9999), tl.length - 1, 'Table : tour hors bornes → dernière étape');
 })();
 
+// ---------- Export léger (logs bruts seuls) : aller-retour sans perte (audit lot 5) ----------
+(function () {
+  const DBL = require('../js/db.js').FabDB;
+  const P2 = require('../talishar-parser.js');
+  const mk = (txt, extra) => { const r = P2.parse(txt); const e = DBL.slimEntry(Object.assign(DBL.normalizeImport([{ record: r, raw: txt }])[0], extra || {})); e.raw = txt; return e; };
+  const a = mk(raw, { tags: ['tournoi', 'test'], favorite: true, metaUpdatedAt: '2026-11-01T10:00:00.000Z' });
+  // Héros complété depuis le compte (parseur muet) : doit survivre au réimport.
+  const b = mk(raw.replace(/908070/g, '908071'));
+  b.record.players.opp.hero = 'Héros du compte'; const realOpp = P2.parse(raw).players.opp.hero;
+  // Pseudo choisi à la main (vieux log sans META) : doit survivre aussi.
+  const noMeta = raw.replace(/=== META ===[\s\S]*?(?=\n=== |$)/, '').replace(/908070/g, '908072');
+  const c0 = P2.parse(noMeta);
+  const c = mk(noMeta);
+  const pick = c0.playersList && c0.playersList[1];
+  const old = { gameId: 'old1', record: { players: { me: { hero: 'X' }, opp: { hero: 'Y' } } }, hasRaw: false };   // sans log brut
+  const lib = [a, b, c, old];
+  const light = DBL.buildLightExport(lib);
+  eq(light.kind, 'library-raw', 'export léger : type');
+  assert(light.games.slice(0, 3).every(g => !g.record && g.raw), 'export léger : pas de record, log brut gardé');
+  const json = JSON.stringify(light);
+  assert(json.length < JSON.stringify(DBL.buildExport(lib)).length * 0.8, 'export léger : nettement plus petit que l\'export complet');
+  const back = DBL.normalizeImport(JSON.parse(json));
+  eq(back.length, 4, 'export léger : toutes les parties reviennent');
+  // Seul l'horodatage du parsing (record.source.parsedAt) peut différer.
+  const strip = e => { const x = JSON.parse(JSON.stringify(DBL.slimEntry(e))); delete x.savedAt; delete x.hasRaw; if (x.record && x.record.source) delete x.record.source.parsedAt; return JSON.stringify(x); };
+  assert(strip(back[0]) === strip(a), 'export léger : partie identique après réimport (record + tags + favori)');
+  eq(back[0].raw, raw, 'export léger : log brut intact');
+  eq(back[1].record.players.opp.hero, realOpp || 'Héros du compte', 'export léger : héros lu par le parseur conservé');
+  eq(back[1].gameId, '908071', 'export léger : identifiant conservé');
+  eq(back[3].gameId, 'old1', 'export léger : partie sans log brut exportée entière');
+  // Vieux log sans META : le parseur prend le 1er joueur ; l'utilisateur avait choisi Bob.
+  const t = "=== Talishar game 977 — test ===\n\nAlice's turn 1 has begun.\nAlice played Snatch\nBob's turn 2 has begun.\nBob played Zap\n";
+  const rb = P2.parse(t);
+  eq(rb.myName, 'Alice', 'export léger : (pré-requis) le parseur choisit Alice par défaut');
+  const chosen = DBL.entryFromRaw({ gameId: '977', raw: t, hint: { me: 'Bob' } });
+  const again = DBL.normalizeImport(JSON.parse(JSON.stringify(DBL.buildLightExport([Object.assign(chosen, { raw: t })]))))[0];
+  eq(again.record.myName, 'Bob', 'export léger : pseudo choisi à la main conservé');
+  eq(again.record.oppName, 'Alice', 'export léger : adversaire recalculé');
+  eq(again.record.turns.find(x => x.player === 'Bob').side, 'me', 'export léger : tours réattribués au bon camp');
+})();
+
 // ---------- Bilan ----------
 replayGrabberTests().catch(e => { failed++; console.error('  ✗ replay grabber : ' + e.stack); })
   .then(() => heroImageTests()).catch(e => { failed++; console.error('  ✗ images héros : ' + e.stack); })
