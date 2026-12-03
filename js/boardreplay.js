@@ -221,6 +221,7 @@
     // Position de log de l'étape courante (index de ligne de l'événement en cours) :
     // sert à corréler chaque étape à la HAND TIMELINE (main fidèle par position).
     let curIdx = 0;
+    let curTi = 0;   // index du tour (GAME.turns) de l'étape poussée → synchro avec le Déroulé
     // Suffixe « R » de la 2e copie d'une arme double (« Orbitoclast R ») : il
     // sert d'IDENTITÉ en interne (cimetière ↔ emplacement, cf. rawKey) mais ne
     // doit JAMAIS s'afficher (ce n'est pas un nom de carte, aucune image). On le
@@ -251,7 +252,7 @@
       life: { me: st.life.me, opp: st.life.opp },
       deck: { me: st.deck.me, opp: st.deck.opp }
     });
-    const push = (turn, actor, stage, hit) => steps.push({ turn, actor, stage: dnStage(stage), hit: hit || null, _idx: curIdx, form: { me: curForm.me, opp: curForm.opp }, state: snap() });
+    const push = (turn, actor, stage, hit) => steps.push({ turn, actor, ti: curTi, stage: dnStage(stage), hit: hit || null, _idx: curIdx, form: { me: curForm.me, opp: curForm.opp }, state: snap() });
     const rm = (a, n) => { const k = a.findIndex(x => norm(x) === norm(n)); if (k >= 0) { a.splice(k, 1); return true; } return false; };
     // Retrait main : splice le nom ET son impression au MÊME index (alignement).
     const rmHand = n => { const k = st.meHandCards.findIndex(x => norm(x) === norm(n)); if (k >= 0) { st.meHandCards.splice(k, 1); st.meHandPitches.splice(k, 1); return true; } return false; };
@@ -322,8 +323,9 @@
       return { cards: flat, pitches: [] };
     };
 
-    let prevTurn = null;   // { label, side } du tour précédent (transformations de fin de tour)
+    let prevTurn = null;   // { label, side, ti } du tour précédent (transformations de fin de tour)
     (GAME.turns || []).forEach((t, idx) => {
+      curTi = idx;
       const attacker = t.player;
       // Position de log du début de tour (1er événement) : les bannières/transfos de
       // début de tour montrent la main d'avant les actions du tour.
@@ -451,7 +453,7 @@
             // pendant SON tour précédent (Viserai usurpe, Arakni redevient Web of
             // Deceit en fin de tour, Levia → Blasmophet…), pas au début de ce tour
             // adverse → étape rangée en FIN du tour précédent (avant la bannière).
-            if (prev && sd !== atkSide && prevTurn && prevTurn.side === sd) push(prevTurn.label, sd, { type: 'transform', side: sd, big: '🕷 Transformation', sub: prev + ' → ' + nf });
+            if (prev && sd !== atkSide && prevTurn && prevTurn.side === sd) { curTi = prevTurn.ti; push(prevTurn.label, sd, { type: 'transform', side: sd, big: '🕷 Transformation', sub: prev + ' → ' + nf }); curTi = idx; }
             else if (prev) startTransforms.push({ sd, prev, nf });
           }
         });
@@ -550,7 +552,7 @@
       // bannière → elles portent la main de début de tour (snap() à jour). Marquées
       // startOfTurn:true pour que la surcharge par HAND TIMELINE les laisse tranquilles
       // (comme les bannières) au lieu d'y coller une main intermédiaire.
-      prevTurn = { label: label, side: atkSide };
+      prevTurn = { label: label, side: atkSide, ti: idx };
       startTransforms.forEach(({ sd, prev, nf }) => {
         push(t.label || label, sd, { type: 'transform', side: sd, startOfTurn: true, big: '🕷 Transformation', sub: prev + ' → ' + nf });
       });
@@ -1354,8 +1356,11 @@
     if (container && typeof container.__brStop === 'function') container.__brStop();
   }
 
-  function mount(container, GAME) {
+  // opts.turnIndex : ouvre la Table au DÉBUT de ce tour (index dans GAME.turns)
+  // → on garde le même tour en passant du Déroulé à la Table.
+  function mount(container, GAME, opts) {
     if (!container || !GAME || !GAME.turns) return;
+    opts = opts || {};
     stopPlayback(container);   // minuteur d'un montage précédent
     container.__brStop = null;
     const data = buildTimeline(GAME), steps = data.steps, P = data.players;
@@ -1367,6 +1372,8 @@
       restart: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 20 9 12l10-8v16z"/><path d="M5 19V5"/></svg>',
       prev: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>',
       next: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>',
+      prevTurn: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 18-6-6 6-6"/><path d="m11 18-6-6 6-6"/></svg>',
+      nextTurn: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 18 6-6-6-6"/><path d="m13 18 6-6-6-6"/></svg>',
       play: '<svg viewBox="0 0 24 24" aria-hidden="true" class="br-ico-fill"><path d="M7 4v16l13-8z"/></svg>',
       pause: '<svg viewBox="0 0 24 24" aria-hidden="true" class="br-ico-fill"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>',
       flag: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><path d="M4 22v-7"/></svg>'
@@ -1399,9 +1406,11 @@
         '<div class="br-player">' +
           '<div class="br-toolbar" role="group" aria-label="Contrôles de lecture">' +
             '<button class="br-tool" data-act="restart" title="Recommencer" aria-label="Recommencer">' + ICON.restart + '</button>' +
+            '<button class="br-tool" data-act="prevTurn" title="Tour précédent (Maj+←)" aria-label="Tour précédent">' + ICON.prevTurn + '</button>' +
             '<button class="br-tool" data-act="prev" title="Étape précédente (←)" aria-label="Étape précédente">' + ICON.prev + '</button>' +
             '<button class="br-tool br-play" data-act="play" title="Lecture automatique" aria-label="Lecture automatique">' + ICON.play + '</button>' +
             '<button class="br-tool" data-act="next" title="Étape suivante (→)" aria-label="Étape suivante">' + ICON.next + '</button>' +
+            '<button class="br-tool" data-act="nextTurn" title="Tour suivant (Maj+→)" aria-label="Tour suivant">' + ICON.nextTurn + '</button>' +
           '</div>' +
           '<div class="br-track">' +
             '<div class="br-segs" id="br-segs"></div>' +
@@ -1409,7 +1418,7 @@
             '<input type="range" id="br-slider" min="0" max="' + (steps.length - 1) + '" value="0" aria-label="Position dans la partie">' +
           '</div>' +
           '<div class="br-info"><span class="br-info-turn" id="br-turnLbl"> </span>' +
-            '<span class="br-info-step">étape <b id="br-stepN">1</b>/<b id="br-stepTot">' + steps.length + '</b><span class="br-kbd"> · ← →</span></span></div>' +
+            '<span class="br-info-step">étape <b id="br-stepN">1</b>/<b id="br-stepTot">' + steps.length + '</b><span class="br-kbd"> · ← → · Maj : tour</span></span></div>' +
         '</div>' +
       '</div>';
 
@@ -1749,6 +1758,8 @@
       $('#br-stepN').textContent = i + 1; $('#br-turnLbl').textContent = turnTitle;
       container.querySelector('[data-act="prev"]').disabled = (i === 0);
       container.querySelector('[data-act="next"]').disabled = (i === steps.length - 1);
+      container.querySelector('[data-act="prevTurn"]').disabled = (i === 0);
+      container.querySelector('[data-act="nextTurn"]').disabled = (g0 >= turnGroups.length - 1);
       if (s.hit && prev != null && prev < i) { const el = $(s.hit === 'me' ? '#br-mLifeTok' : '#br-oLifeTok'); if (el) { el.classList.remove('br-hit'); void el.offsetWidth; el.classList.add('br-hit'); } }
       if (s.form) { setHeroForm('me', s.form.me, '#br-fMe'); setHeroForm('opp', s.form.opp, '#br-fOpp'); }
       paintArt(container);
@@ -1772,12 +1783,23 @@
     container.querySelector('[data-act="next"]').addEventListener('click', () => { stop(); go(i + 1, i); });
     container.querySelector('[data-act="prev"]').addEventListener('click', () => { stop(); go(i - 1, i); });
     container.querySelector('[data-act="restart"]').addEventListener('click', () => { stop(); go(0, null); });
+    // Saut de TOUR (longues parties, ~110 étapes) : début du tour suivant, ou
+    // début du tour courant (puis du précédent si on y est déjà).
+    const groupAt = k => { const g = turnGroups.findIndex(x => k >= x.a && k <= x.b); return g < 0 ? 0 : g; };
+    const jumpTurn = d => {
+      stop();
+      const g = groupAt(i);
+      const tgt = d > 0 ? Math.min(turnGroups.length - 1, g + 1) : (i > turnGroups[g].a ? g : Math.max(0, g - 1));
+      go(turnGroups[tgt].a, null);
+    };
+    container.querySelector('[data-act="prevTurn"]').addEventListener('click', () => jumpTurn(-1));
+    container.querySelector('[data-act="nextTurn"]').addEventListener('click', () => jumpTurn(1));
     $('.br-play').addEventListener('click', () => { playing ? stop() : play(); });
     slider.addEventListener('input', () => { stop(); go(parseInt(slider.value, 10), i); });
     // Clavier : ← → pour reculer/avancer d'une étape (onglet Table visible, hors
     // champ de saisie et hors zoom de zone). Posé UNE fois par conteneur ; il
     // passe par container.__brNav, réaffecté à chaque montage (pas de i périmé).
-    container.__brNav = { step: d => { stop(); go(i + d, i); } };
+    container.__brNav = { step: d => { stop(); go(i + d, i); }, turn: jumpTurn };
     if (!container.__brKeyBound) {
       container.__brKeyBound = true;
       document.addEventListener('keydown', e => {
@@ -1787,7 +1809,9 @@
         if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;   // le curseur gère ← → lui-même
         const z = container.__brZoom; if (z && z.el && !z.el.hidden) return;
         const nav = container.__brNav; if (!nav) return;
-        e.preventDefault(); nav.step(e.key === 'ArrowLeft' ? -1 : 1);
+        e.preventDefault();
+        const d = e.key === 'ArrowLeft' ? -1 : 1;
+        if (e.shiftKey && nav.turn) nav.turn(d); else nav.step(d);
       });
     }
 
@@ -2093,10 +2117,25 @@
       document.removeEventListener('keydown', onKey);
     };
 
-    go(0, null);
+    // Tour demandé (synchro Déroulé → Table) : 1ʳᵉ étape de ce tour (ou du
+    // suivant qui en a une). Tour d'ouverture / sans demande → début de partie.
+    container.__brTurn = () => (steps[i] && steps[i].ti != null ? steps[i].ti : 0);
+    container.__brGoTurn = ti => { stop(); go(ti > 0 ? startStepForTurn(steps, ti) : 0, null); };
+    go(opts.turnIndex > 0 ? startStepForTurn(steps, opts.turnIndex) : 0, null);
     relayout();
   }
 
-  root.BoardReplay = { mount, stop: stopPlayback, buildTimeline, pickCardId, collectCardIds };
+  // Index de la 1ʳᵉ étape du tour ti (ou du premier tour suivant qui a des
+  // étapes ; à défaut la dernière). Pur → testé en Node.
+  function startStepForTurn(steps, ti) {
+    for (let k = 0; k < steps.length; k++) if (steps[k].ti != null && steps[k].ti >= ti) return k;
+    return Math.max(0, steps.length - 1);
+  }
+  // Tour (index dans GAME.turns) de l'étape affichée par la Table montée.
+  function currentTurn(container) { return container && typeof container.__brTurn === 'function' ? container.__brTurn() : null; }
+  // Place la Table montée au début du tour ti (sans la reconstruire).
+  function goTurn(container, ti) { if (container && typeof container.__brGoTurn === 'function') container.__brGoTurn(ti); }
+
+  root.BoardReplay = { mount, stop: stopPlayback, buildTimeline, pickCardId, collectCardIds, startStepForTurn, currentTurn, goTurn };
   if (typeof module === 'object' && module.exports) module.exports = root.BoardReplay;
 })(typeof self !== 'undefined' ? self : this);

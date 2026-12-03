@@ -53,8 +53,20 @@
   function init() {
     if (inited) return;
     inited = true;
-    $('#prevTurn').addEventListener('click', () => { if (currentTurnIndex > 0) { currentTurnIndex--; renderChainActive(); renderTurn(); } });
-    $('#nextTurn').addEventListener('click', () => { if (currentTurnIndex < GAME.turns.length - 1) { currentTurnIndex++; renderChainActive(); renderTurn(); } });
+    $('#prevTurn').addEventListener('click', () => goTurn(currentTurnIndex - 1));
+    $('#nextTurn').addEventListener('click', () => goTurn(currentTurnIndex + 1));
+    // Clavier : ← → = tour précédent / suivant (onglet Déroulé visible), comme
+    // dans la Table. Jamais pendant une saisie (champ, liste, zone éditable).
+    document.addEventListener('keydown', e => {
+      if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.ctrlKey || e.metaKey) return;
+      const tab = $('#tab-replay'), rv = $('#replayView');
+      if (!GAME || !tab || !tab.classList.contains('active') || !rv || !rv.classList.contains('active')) return;
+      const t = e.target;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (document.querySelector('.ui-dlg-back')) return;   // fenêtre ouverte
+      e.preventDefault();
+      goTurn(currentTurnIndex + (e.key === 'ArrowLeft' ? -1 : 1));
+    });
     $('#detailToggle').addEventListener('change', e => { showTechnical = e.target.checked; renderTurn(); });
 
     // Courbe de vie interactive : survol = repère + infobulle ; clic/tap = navigation au tour.
@@ -165,6 +177,14 @@
       root.Dashboard.applyHeroTheme((GAME.players.me && GAME.players.me.hero) || myName);
     }
     render();
+  }
+
+  // Va au tour i (borné). Utilisé par ‹ ›, le clavier et la synchro avec la Table.
+  function goTurn(i) {
+    if (!GAME || !GAME.turns || !GAME.turns.length) return;
+    const n = Math.max(0, Math.min(GAME.turns.length - 1, i | 0));
+    if (n === currentTurnIndex) return;
+    currentTurnIndex = n; renderChainActive(); renderTurn();
   }
 
   function reset() {
@@ -1502,7 +1522,7 @@
     grid.innerHTML = cards.map(([v, k, c, t]) => `<div class="stat-card"${t ? ` title="${escapeHtml(t)}"` : ''}><div class="v mono ${c || ''}">${v}</div><div class="k">${k}</div></div>`).join('');
   }
 
-  root.Replay = { show, reset, getGame: () => GAME };
+  root.Replay = { show, reset, getGame: () => GAME, getTurn: () => currentTurnIndex, goTurn };
 
   // Export Node (tests) : `reconcileCertain` est une fonction pure mais dépend de
   // deux variables de module (pseudo local + équipement porté). On l'expose avec un

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chain Replay — Analyseur de parties FaB (Talishar)</title>
-<link rel="stylesheet" href="css/style.css?v=237">
+<link rel="stylesheet" href="css/style.css?v=238">
 </head>
 <body>
 
@@ -138,20 +138,20 @@
 <!-- Modules partagés (ordre important : le parseur d'abord).
      ?v=N = cache-bust : à bumper quand on modifie le CSS ou un module JS,
      pour forcer navigateurs (surtout mobiles) à recharger au lieu du cache. -->
-<script src="talishar-parser.js?v=237"></script>
-<script src="js/images.js?v=237"></script>
-<script src="js/db.js?v=237"></script>
-<script src="js/sync.js?v=237"></script>
-<script src="js/replay.js?v=237"></script>
-<script src="js/boardreplay.js?v=237"></script>
-<script src="js/replaybundle.js?v=237"></script>
-<script src="js/replay2raw.js?v=237"></script>
-<script src="js/dashboard.js?v=237"></script>
+<script src="talishar-parser.js?v=238"></script>
+<script src="js/images.js?v=238"></script>
+<script src="js/db.js?v=238"></script>
+<script src="js/sync.js?v=238"></script>
+<script src="js/replay.js?v=238"></script>
+<script src="js/boardreplay.js?v=238"></script>
+<script src="js/replaybundle.js?v=238"></script>
+<script src="js/replay2raw.js?v=238"></script>
+<script src="js/dashboard.js?v=238"></script>
 <!-- Backend Supabase (option C) : login lien magique + parties privées.
      Additif : sans connexion, l'app fonctionne comme avant. -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="js/cloud-config.js?v=237"></script>
-<script src="js/cloud.js?v=237"></script>
+<script src="js/cloud-config.js?v=238"></script>
+<script src="js/cloud.js?v=238"></script>
 
 <script>
 // ============================================================
@@ -251,7 +251,14 @@
 
   // ---------- Onglets du replay (Déroulé / Table / Stats) ----------
   let _boardGame = null;   // record déjà monté sur la table (évite de reconstruire)
+  let _replayTab = 'replay';
   function setReplayTab(name) {
+    // Table ↔ Déroulé synchronisés : on garde le tour affiché par la vue qu'on quitte.
+    const BR = window.BoardReplay, RP = window.Replay;
+    let turn = null;
+    if (_replayTab === 'table' && BR && BR.currentTurn && _boardGame && RP && RP.getGame && RP.getGame() === _boardGame) turn = BR.currentTurn($('#boardReplay'));
+    else if (_replayTab === 'replay' && RP && RP.getTurn) turn = RP.getTurn();
+    _replayTab = name;
     document.querySelectorAll('.replay-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
     const r = $('#tab-replay'), t = $('#tab-table'), s = $('#tab-stats');
     if (r) r.classList.toggle('active', name === 'replay');
@@ -262,10 +269,12 @@
     const sb = $('#scoreboard'); if (sb) sb.classList.toggle('sb-wide', name === 'table');
     if (name !== 'table' && window.BoardReplay && window.BoardReplay.stop) window.BoardReplay.stop($('#boardReplay'));
     // La table est reconstruite paresseusement à la première ouverture (par partie).
-    if (name === 'table' && window.BoardReplay && window.Replay && window.Replay.getGame) {
-      const g = window.Replay.getGame();
-      if (g && g !== _boardGame) { window.BoardReplay.mount($('#boardReplay'), g); _boardGame = g; }
+    if (name === 'table' && BR && RP && RP.getGame) {
+      const g = RP.getGame();
+      if (g && g !== _boardGame) { BR.mount($('#boardReplay'), g, { turnIndex: turn || 0 }); _boardGame = g; }
+      else if (g && turn != null && BR.goTurn && BR.currentTurn($('#boardReplay')) !== turn) BR.goTurn($('#boardReplay'), turn);
     }
+    if (name === 'replay' && turn != null && RP && RP.goTurn) RP.goTurn(turn);
     window.scrollTo(0, 0);
   }
   document.querySelectorAll('.replay-tab-btn').forEach(b => b.addEventListener('click', () => setReplayTab(b.dataset.tab)));
@@ -286,7 +295,8 @@
     _openHasRaw = !!(_openRaw || entry.hasRaw);
     const dl = $('#dlRaw'); if (dl) dl.style.display = _openHasRaw ? '' : 'none';
     window.Replay.show(entry.record);
-    setReplayTab('table');   // vue Table par défaut (rejeu sur plateau)
+    _replayTab = null;        // nouvelle partie : pas de tour à reporter
+    setReplayTab('replay');   // Déroulé par défaut (la Table reste à un clic)
     attachReplay(entry);
     showView('replay');
     if (fromHistory) return;
@@ -328,7 +338,10 @@
       if (window.Replay.getGame && window.Replay.getGame() === rec && _boardGame === rec) {
         _boardGame = null;
         const t = $('#tab-table');
-        if (t && t.classList.contains('active') && window.BoardReplay) { window.BoardReplay.mount($('#boardReplay'), rec); _boardGame = rec; }
+        if (t && t.classList.contains('active') && window.BoardReplay) {
+          const ti = window.BoardReplay.currentTurn($('#boardReplay'));
+          window.BoardReplay.mount($('#boardReplay'), rec, { turnIndex: ti || 0 }); _boardGame = rec;
+        }
       }
     } catch (e) { console.warn('Replay Talishar indisponible :', e); }
   }

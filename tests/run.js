@@ -3684,6 +3684,21 @@ console.log('Audit lot 5 (statistiques) —');
   eq(A.trendWindow, 20, 'tendance : fenêtre exposée (20)');
 })();
 
+// ---------- Synchro Table ↔ Déroulé (audit lot 5) ----------
+(function () {
+  const g = Parser.parse(raw);
+  const tl = BR.buildTimeline(g).steps;
+  assert(tl.length > 0 && tl.every(s => typeof s.ti === 'number'), 'Table : chaque étape porte son index de tour (ti)');
+  let mono = true; for (let k = 1; k < tl.length; k++) if (tl[k].ti < tl[k - 1].ti) mono = false;
+  assert(mono, 'Table : index de tour croissant le long de la timeline');
+  const last = g.turns.length - 1;
+  const k = BR.startStepForTurn(tl, last);
+  eq(tl[k].ti, last, 'Table : startStepForTurn → 1ʳᵉ étape du dernier tour');
+  assert(k === 0 || tl[k - 1].ti < last, 'Table : startStepForTurn → pas une étape au milieu du tour');
+  eq(BR.startStepForTurn(tl, 0), 0, 'Table : tour 0 → début de partie');
+  eq(BR.startStepForTurn(tl, 9999), tl.length - 1, 'Table : tour hors bornes → dernière étape');
+})();
+
 // ---------- Bilan ----------
 replayGrabberTests().catch(e => { failed++; console.error('  ✗ replay grabber : ' + e.stack); })
   .then(() => heroImageTests()).catch(e => { failed++; console.error('  ✗ images héros : ' + e.stack); })
