@@ -206,7 +206,7 @@
     }
 
     const chips = [];
-    if (GAME.format) chips.push('<span class="match-chip">🎮 ' + escapeHtml(GAME.format) + '</span>');
+    if (GAME.format) chips.push('<span class="match-chip">🎮 ' + escapeHtml(window.Dashboard && window.Dashboard.formatLabel ? window.Dashboard.formatLabel(GAME.format) : GAME.format) + '</span>');
     if (dur) chips.push('<span class="match-chip">⏱ ' + dur + '</span>');
     chips.push('<span class="match-chip">🔁 ' + GAME.turns.length + ' tours</span>');
     if (GAME.vsAI) chips.push('<span class="match-chip ai">🤖 vs IA</span>');

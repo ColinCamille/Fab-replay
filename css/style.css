@@ -1090,6 +1090,28 @@ footer a{color:var(--text-dim)}
 /* ---------- Favori + tags (historique) ---------- */
 /* Filtre « favoris » dans la barre de résultats. */
 #dashboardBody .chip.fav[aria-pressed="true"]{border-color:rgba(201,162,39,.55);color:var(--accent)}
+/* Parties mal analysées (hors stats) : bandeau compteur + liste dépliable. */
+#dashboardBody .hxbad{flex:1 1 100%;margin:0;border:1px solid rgba(224,85,90,.35);border-radius:10px;background:rgba(224,85,90,.07)}
+#dashboardBody .hxbad[hidden]{display:none}
+#dashboardBody .hxbad-hd{display:flex;align-items:center;gap:6px;width:100%;padding:8px 12px;background:none;border:0;color:var(--text);font:inherit;font-size:.8rem;text-align:left;cursor:pointer}
+#dashboardBody .hxbad-hd b{color:var(--red)}
+#dashboardBody .hxbad-sub{color:var(--text-dim)}
+#dashboardBody .hxbad-arr{margin-left:auto;color:var(--text-dim);font-size:.72rem;white-space:nowrap}
+#dashboardBody .hxbad-list{padding:0 12px 10px;max-height:min(60vh,420px);overflow:auto}
+#dashboardBody .hxbad-list .note{margin:0 0 8px}
+#dashboardBody .hxbad-row{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line)}
+#dashboardBody .hxbad-body{flex:1;min-width:0}
+#dashboardBody .hxbad-row .mu{font-size:.82rem;overflow-wrap:anywhere}
+#dashboardBody .hxbad-row .mu .me{color:var(--accent);font-weight:600}
+#dashboardBody .hxbad-row .mu .vs{color:var(--text-faint);font-size:.75rem;margin:0 4px}
+#dashboardBody .hxbad-row .gsub{font-size:.65rem;color:var(--text-faint);margin-top:2px;font-family:'JetBrains Mono',monospace}
+#dashboardBody .hxbad-why{margin:4px 0 0;padding-left:16px;font-size:.72rem;color:var(--text-dim)}
+#dashboardBody .hxbad-acts{display:flex;flex-direction:column;gap:5px;flex:none}
+#dashboardBody .hxbad-acts .seldel{color:var(--red);border-color:rgba(224,85,90,.45)}
+/* Tri des matchups (Parties / Winrate). */
+#dashboardBody .musort{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden;vertical-align:middle}
+#dashboardBody .musort button{background:var(--panel);border:0;color:var(--text-dim);font:600 .66rem 'Inter',sans-serif;padding:3px 8px;cursor:pointer;text-transform:none;letter-spacing:0}
+#dashboardBody .musort button[aria-pressed="true"]{background:var(--panel-2);color:var(--accent)}
 /* Actions à droite d'une carte (favori · tags · suppression). */
 #dashboardBody .gacts{display:flex;align-items:center;gap:1px;flex-shrink:0}
 /* Étoile favori. */

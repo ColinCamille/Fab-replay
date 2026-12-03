@@ -151,6 +151,39 @@
 
   function winrate(wins, decided) { return decided > 0 ? Math.round(wins / decided * 100) : null; }
 
+  // Moyenne glissante (pure) : items = [{ date, o }] en ordre chrono, o = true/
+  // false/null (null = non décidée, ignorée). Un point par partie décidée :
+  // winrate des `win` dernières décidées (moins au début : fenêtre = n).
+  const TREND_WINDOW = 20;
+  function rollingTrend(items, win) {
+    const res = [], last = [];
+    let n = 0, w = 0;
+    (items || []).forEach(it => {
+      if (it.o == null) return;
+      n++; last.push(it.o ? 1 : 0); if (it.o) w++;
+      if (last.length > win) w -= last.shift();
+      res.push({ date: it.date, winrate: Math.round(w / last.length * 100), n, window: last.length, wins: w });
+    });
+    return res;
+  }
+
+  // Libellés lisibles des formats Talishar (codes bruts du serveur). Un code
+  // inconnu est renvoyé tel quel (jamais de libellé inventé).
+  // Table reprise de Talishar-FE (src/utils/formatUtils.ts, getReadableFormatName),
+  // traduite en français.
+  const FORMAT_LABELS = {
+    cc: 'Classic Constructed', compcc: 'CC compétitif', futurecc: 'CC futur', opencc: 'CC ouvert', openformatcc: 'CC ouvert',
+    blitz: 'Blitz', compblitz: 'Blitz compétitif', openblitz: 'Blitz ouvert', openformatblitz: 'Blitz ouvert',
+    sage: 'Silver Age', compsage: 'Silver Age compétitif', futuresage: 'Silver Age futur', openformatsage: 'Silver Age ouvert',
+    llcc: 'Living Legend', compllcc: 'Living Legend compétitif', futurell: 'Living Legend futur', openllcc: 'Living Legend ouvert', openformatllcc: 'Living Legend ouvert',
+    commoner: 'Commoner', gage: 'Golden Age', clash: 'Clash', draft: 'Draft', sealed: 'Scellé', precon: 'Decks préconstruits', open: 'Ouvert'
+  };
+  function formatLabel(code) {
+    if (code == null || code === '') return '';
+    const k = String(code).trim().toLowerCase();
+    return Object.prototype.hasOwnProperty.call(FORMAT_LABELS, k) ? FORMAT_LABELS[k] : String(code);
+  }
+
   // ---------- Cœur d'agrégation ----------
   // entries : [{ gameId, record }] ; filters : { includeAI, format, oppHero, period }
   function aggregate(entries, filters) {
@@ -161,7 +194,12 @@
     // dégradée où l'adversaire/les tours ne se résolvent pas) : on les exclut
     // de TOUTE agrégation (facettes comprises), sinon un log corrompu fausse
     // le winrate/matchups avec un faux héros adverse et un « tour » géant.
-    entries = entries.filter(e => !(e.record && e.record.health && e.record.health.ok === false));
+    // Elles restent listées à part (excluded) pour être visibles, ouvrables et
+    // supprimables depuis le tableau de bord, avec la raison (health.issues).
+    const isBad = e => !!(e.record && e.record.health && e.record.health.ok === false);
+    const excluded = entries.filter(isBad).map(e => ({ gameId: e.gameId, entry: e, record: e.record, issues: (e.record.health.issues || []).slice() }))
+      .sort((a, b) => (Date.parse(dateOf(b.record) || '') || 0) - (Date.parse(dateOf(a.record) || '') || 0));
+    entries = entries.filter(e => !isBad(e));
 
     // Facettes (listes de valeurs) calculées sur TOUT, pour peupler les filtres.
     const formats = new Set(), oppHeroes = new Set(), myHeroes = new Set();
@@ -249,15 +287,12 @@
       second: { games: fs.second.games, wins: fs.second.wins, winrate: winrate(fs.second.wins, fs.second.games) }
     };
 
-    // Tendance : winrate cumulé au fil des parties décidées (ordre chrono).
-    const trend = [];
-    let cw = 0, cd = 0;
-    kept.forEach(e => {
-      const o = outcome(e.record);
-      if (o == null) return;
-      cd++; if (o) cw++;
-      trend.push({ date: dateOf(e.record), winrate: Math.round(cw / cd * 100), n: cd });
-    });
+    // Tendance : winrate en MOYENNE GLISSANTE sur les TREND_WINDOW dernières
+    // parties décidées (ordre chrono). Le cumul s'aplatissait avec le volume
+    // (≈ 70 % stable alors que les 20 dernières étaient à 45 %). Tant qu'il y a
+    // moins de TREND_WINDOW parties, chaque point couvre toutes les parties
+    // depuis le début (fenêtre = n) — l'UI l'indique (point.window).
+    const trend = rollingTrend(kept.map(e => ({ date: dateOf(e.record), o: outcome(e.record) })), TREND_WINDOW);
 
     // Performance des cartes agrégée (endStats.me.cards sommé sur toutes les parties)
     const cardMap = {};
@@ -294,8 +329,10 @@
     });
     const cardPerf = Object.values(cardMap).sort((a, b) => b.played - a.played);
 
-    // Cartes en victoire vs défaite : pour chaque carte présente dans au moins
-    // une partie décidée, winrate quand elle est jouée. Trié par winrate (les
+    // Winrate par carte : pour chaque carte présente dans au moins une partie
+    // décidée, winrate des parties où elle était DANS LE DECK (cardResults de
+    // Talishar = toute la liste de départ, même jamais piochée — cf.
+    // replay2raw.js, port de PopulateCardStatResults). Trié par winrate (les
     // « cartes qui gagnent » en tête), avec un seuil dynamique de parties
     // décidées pour limiter le bruit statistique.
     const cwlAll = cardPerf.map(c => {
@@ -331,7 +368,8 @@
       facets: { formats: Array.from(formats).sort(), myHeroes: Array.from(myHeroes).sort(), oppHeroes: Array.from(oppHeroes).sort(), tags: Array.from(tagMap.values()).sort((a, b) => a.localeCompare(b)) },
       kept,                                   // ordre chrono (ancien → récent)
       global: { games: kept.length, decided, wins, losses: decided - wins, winrate: winrate(wins, decided) },
-      byMatchup, byMyHero, firstSecond, bestMatchups, worstMatchups, cardWinLoss, cardWinLossAll, cwlMin, trend, cardPerf, offAverages
+      byMatchup, byMyHero, firstSecond, bestMatchups, worstMatchups, cardWinLoss, cardWinLossAll, cwlMin, trend, trendWindow: TREND_WINDOW, cardPerf, offAverages,
+      excluded                                // parties mal analysées (hors stats), récentes d'abord
     };
   }
 
@@ -348,13 +386,14 @@
   const state = {
     hero: null, format: '', opp: '', period: 'all', includeAI: false, tag: '',
     tab: 'stats', sub: 'overview', res: 'all', fav: false, q: '',
-    cardQ: '', cardMode: 'total', cardCap: 20, cardSort: { key: 'played', dir: 'desc' }, cwlMin: 1,
+    cardQ: '', cardMode: 'total', cardCap: 20, cardSort: { key: 'played', dir: 'desc' }, cwlMin: 3,
+    muSort: 'games', badOpen: false,
     // Mode sélection de l'historique (suppression multiple) : ids cochés + ancre du Maj+clic.
     selMode: false, sel: new Set(), selAnchor: null
   };
   const CARD_COLS = [
     { key: 'name', label: 'Carte' },
-    { key: 'games', label: 'Parties', count: true },
+    { key: 'games', label: 'Parties', count: true, tip: 'Parties où la carte était dans ton deck (jouée ou non)' },
     { key: 'played', label: 'Jouée' },
     { key: 'blocked', label: 'Défense', tip: 'Fois utilisée pour bloquer' },
     { key: 'pitched', label: 'Pitch' },
@@ -450,6 +489,7 @@
           '<button data-p="90d" aria-pressed="false">90 j</button></div>' +
         '<button class="fai" id="hxAI" aria-pressed="false" title="Par défaut, les parties contre l\'IA sont exclues des stats.">🤖 IA exclue</button>' +
         '<button class="freset" id="hxReset" hidden>↺ Réinitialiser</button>' +
+        '<div class="hxbad" id="hxBad" hidden></div>' +
       '</div>' +
       '<div class="tabs" id="hxTabs">' +
         '<button data-tab="stats" aria-pressed="true">📊 Statistiques</button>' +
@@ -462,7 +502,7 @@
           '<button data-sub="cards" aria-pressed="false">Cartes</button></div>' +
         '<div class="subpanel active" id="hxSubOverview">' +
           '<div class="idcard"><div id="hxIdBody"></div><div class="kpis" id="hxKpis"></div></div>' +
-          '<div class="card trendcard"><h2>Tendance du winrate</h2><div class="cbody">' +
+          '<div class="card trendcard"><h2 id="hxTrendTitle">Tendance du winrate</h2><div class="cbody">' +
             '<div class="trend-holder" id="hxTrendHolder">' +
               '<svg class="trend-svg" id="hxTrendSvg" viewBox="0 0 400 150" preserveAspectRatio="none"></svg>' +
               '<div class="trend-yax" id="hxTrendYax"></div>' +
@@ -473,16 +513,19 @@
             '<div class="trend-leg" id="hxTrendLeg"></div></div></div>' +
         '</div>' +
         '<div class="subpanel" id="hxSubMatchups">' +
-          '<div class="card"><h2>Winrate par matchup <span class="scope" id="hxMuScope"></span><button class="hx-expand" data-max="mu" title="Agrandir" aria-label="Agrandir le panneau matchups">⤢</button></h2><div class="cbody" id="hxMuBody"></div></div></div>' +
+          '<div class="card"><h2>Winrate par matchup <span class="scope" id="hxMuScope"></span><button class="hx-expand" data-max="mu" title="Agrandir" aria-label="Agrandir le panneau matchups">⤢</button></h2>' +
+          '<div class="cbody"><div class="cards-controls"><span class="minlbl">Trier par</span>' +
+            '<span class="musort" id="hxMuSort" role="group" aria-label="Trier les matchups"><button data-s="games" aria-pressed="true" title="Les plus joués d\'abord, puis winrate">Parties</button><button data-s="winrate" aria-pressed="false" title="Meilleur winrate d\'abord">Winrate</button></span></div>' +
+            '<div id="hxMuBody"></div></div></div></div>' +
         '<div class="subpanel" id="hxSubCards">' +
           '<div class="hxcards-hd"><h2>🃏 Cartes<button class="hx-expand" data-max="cards" title="Agrandir" aria-label="Agrandir le panneau cartes">⤢</button></h2>' +
             '<div class="ctoggle" id="hxCardToggle">' +
               '<button data-cv="wl" aria-pressed="true">Cartes qui gagnent</button>' +
               '<button data-cv="perf" aria-pressed="false">Performance</button></div></div>' +
-          '<div class="card" id="hxCardWL"><h2>Cartes en victoire vs défaite <span class="scope" id="hxCwlScope"></span></h2><div class="cbody">' +
+          '<div class="card" id="hxCardWL"><h2>Winrate par carte du deck <span class="scope" id="hxCwlScope"></span></h2><div class="cbody">' +
             '<div class="cards-controls"><span class="minlbl">Afficher dès</span>' +
               '<span class="fchip"><select id="hxCwlMin">' +
-                '<option value="1">1 partie</option><option value="2">2 parties</option><option value="3">3 parties</option><option value="5">5 parties</option><option value="10">10 parties</option>' +
+                '<option value="1">1 partie</option><option value="2">2 parties</option><option value="3" selected>3 parties</option><option value="5">5 parties</option><option value="10">10 parties</option>' +
               '</select></span></div>' +
             '<div id="hxCwlBody"></div></div></div>' +
           '<div class="card" id="hxCardPerf"><h2>Performance des cartes</h2><div class="cbody">' +
@@ -564,6 +607,44 @@
     return late > early ? 'up' : 'down';
   }
 
+  // Tri des matchups (pur) : par défaut le plus joué d'abord (puis winrate) —
+  // sinon 26 matchups à 1 partie gagnée passaient avant ceux à 30 parties ;
+  // « winrate » = meilleur winrate d'abord (puis volume).
+  function sortMatchups(rows, mode) {
+    const wr = r => r.winrate == null ? -1 : r.winrate;
+    return rows.slice().sort(mode === 'winrate'
+      ? (a, b) => wr(b) - wr(a) || b.decided - a.decided || b.games - a.games || String(a.hero).localeCompare(String(b.hero))
+      : (a, b) => b.games - a.games || b.decided - a.decided || wr(b) - wr(a) || String(a.hero).localeCompare(String(b.hero)));
+  }
+
+  // ---------- Parties mal analysées (hors stats) ----------
+  // Bandeau compteur + liste dépliable : raison (health.issues), Ouvrir, Supprimer.
+  // Toujours sur TOUTE la bibliothèque (les filtres ne s'appliquent pas : le
+  // héros/format d'une partie mal analysée n'est justement pas fiable).
+  function renderExcluded() {
+    const host = D.getElementById('hxBad'); if (!host) return;
+    const xs = (_L && _L.excluded) || [];
+    host.hidden = !xs.length;
+    if (!xs.length) { host.innerHTML = ''; state.badOpen = false; return; }
+    const n = xs.length;
+    const head = '<button class="hxbad-hd" id="hxBadToggle" aria-expanded="' + state.badOpen + '">⚠ <b>' + n + '</b> partie' + (n > 1 ? 's' : '') + ' mal analysée' + (n > 1 ? 's' : '') +
+      ' <span class="hxbad-sub">— hors statistiques</span><span class="hxbad-arr">' + (state.badOpen ? 'Masquer ▲' : 'Voir ▼') + '</span></button>';
+    if (!state.badOpen) { host.innerHTML = head; return; }
+    const rows = xs.map(x => {
+      const rec = x.record || {}, me = myHeroOf(rec) || '?', op = oppHeroOf(rec) || '?';
+      const sub = [formatLabel(rec.format), fmtDate(dateOf(rec)), x.gameId ? '#' + x.gameId : null].filter(Boolean).join(' · ');
+      const why = x.issues.length ? x.issues : ['Raison non précisée par le contrôle de santé.'];
+      return '<div class="hxbad-row" data-bad="' + esc2(x.gameId) + '"><div class="hxbad-body">' +
+        '<div class="mu"><span class="me">' + esc2(me) + '</span><span class="vs">vs</span><span class="op">' + esc2(op) + '</span></div>' +
+        '<div class="gsub">' + esc2(sub) + '</div>' +
+        '<ul class="hxbad-why">' + why.map(t => '<li>' + esc2(t) + '</li>').join('') + '</ul></div>' +
+        '<div class="hxbad-acts"><button class="chip" data-bad-open="' + esc2(x.gameId) + '">Ouvrir</button>' +
+        (_readOnly || !_onDelete ? '' : '<button class="chip seldel" data-bad-del="' + esc2(x.gameId) + '" title="Supprimer cette partie">✕ Supprimer</button>') +
+        '</div></div>';
+    }).join('');
+    host.innerHTML = head + '<div class="hxbad-list"><div class="note">Le contrôle de santé du parseur a écarté ces parties (log incomplet ou format non reconnu) : elles ne comptent dans aucune statistique. Tu peux les ouvrir pour vérifier, ou les supprimer.</div>' + rows + '</div>';
+  }
+
   // ---------- Vue d'ensemble : identité + KPIs ----------
   function renderId() {
     const g = _A.global, ongoing = g.games - g.decided;
@@ -605,6 +686,9 @@
     const svg = D.getElementById('hxTrendSvg'), leg = D.getElementById('hxTrendLeg'), dot = D.getElementById('hxTrendDot');
     if (!svg) return;
     _trendGeom = null; if (dot) dot.style.display = 'none';
+    const WIN = (_A && _A.trendWindow) || 20, rolling = pts.length > WIN;
+    const ttl = D.getElementById('hxTrendTitle');
+    if (ttl) ttl.textContent = rolling ? 'Winrate sur les ' + WIN + ' dernières parties' : 'Winrate cumulé';
     if (pts.length < 3) { svg.innerHTML = ''; if (leg) leg.textContent = 'Trop peu de parties décidées pour une tendance fiable (' + pts.length + ').'; return; }
     const W = 400, H = 150, padL = 26, padR = 8, padT = 10, padB = 14, plotW = W - padL - padR, plotH = H - padT - padB;
     const x = i => padL + i / (pts.length - 1) * plotW, y = v => padT + plotH - (v / 100) * plotH;
@@ -626,9 +710,12 @@
     // Géométrie pour l'overlay HTML (point + survol) — coordonnées en % (x) et px (y, hauteur = 150).
     // Position en % (x ET y) : le conteneur adopte le ratio du viewBox, donc les
     // pourcentages restent exacts quelle que soit la hauteur rendue (pas d'étirement).
-    _trendGeom = { pts: pts.map((v, i) => ({ leftPct: x(i) / W * 100, topPct: y(v) / H * 100, wr: Math.round(v), n: raw[i].n })), col };
+    _trendGeom = { pts: pts.map((v, i) => ({ leftPct: x(i) / W * 100, topPct: y(v) / H * 100, wr: Math.round(v), n: raw[i].n, w: raw[i].window, wins: raw[i].wins })), col };
     if (dot) { const l = _trendGeom.pts[_trendGeom.pts.length - 1]; dot.style.display = 'block'; dot.style.left = l.leftPct + '%'; dot.style.top = l.topPct + '%'; dot.style.background = col; }
-    if (leg) leg.textContent = 'Winrate cumulé sur ' + pts.length + ' parties (ancien → récent) · actuel ' + Math.round(pts[pts.length - 1]) + '%';
+    const lastP = raw[raw.length - 1];
+    if (leg) leg.textContent = rolling
+      ? 'Moyenne glissante : chaque point = winrate des ' + WIN + ' dernières parties décidées à ce moment-là (ancien → récent, ' + pts.length + ' parties) · actuel ' + lastP.winrate + ' % (' + lastP.wins + 'V sur les ' + WIN + ' dernières)'
+      : 'Moins de ' + (WIN + 1) + ' parties décidées : chaque point = winrate cumulé depuis la 1re partie · actuel ' + lastP.winrate + ' % sur ' + pts.length + ' parties';
   }
   // Survol du graphe de tendance : point + repère + infobulle (overlay HTML, non déformé).
   function trendHover(clientX) {
@@ -642,7 +729,7 @@
     dot.style.display = 'block'; dot.style.left = best.leftPct + '%'; dot.style.top = best.topPct + '%'; dot.style.background = _trendGeom.col;
     guide.style.left = best.leftPct + '%'; guide.classList.add('show');
     tip.style.left = best.leftPct + '%'; tip.style.top = best.topPct + '%';
-    tip.innerHTML = '<b>' + best.wr + '%</b> · partie ' + best.n; tip.classList.add('show');
+    tip.innerHTML = '<b>' + best.wr + '%</b> · ' + (best.w > 1 ? 'parties ' + (best.n - best.w + 1) + '–' + best.n + ' (' + best.wins + '/' + best.w + ')' : 'partie ' + best.n); tip.classList.add('show');
     tip.classList.toggle('flipL', best.leftPct > 78);
   }
   function trendLeave() {
@@ -655,7 +742,9 @@
 
   // ---------- Matchups (best/worst + liste triée) ----------
   function renderMatchups() {
-    const rows = _A.byMatchup.filter(m => m.hero !== '(inconnu)' && m.winrate != null).sort((a, b) => (b.winrate - a.winrate) || (b.decided - a.decided));
+    const rows = sortMatchups(_A.byMatchup.filter(m => m.hero !== '(inconnu)' && m.winrate != null), state.muSort);
+    const ms = D.getElementById('hxMuSort');
+    if (ms) ms.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.s === state.muSort));
     D.getElementById('hxMuScope').textContent = state.hero ? ('· en ' + state.hero) : '· tous héros';
     const host = D.getElementById('hxMuBody');
     if (!rows.length) { host.innerHTML = '<div class="empty">Aucun matchup.</div>'; return; }
@@ -686,7 +775,7 @@
       return '<div class="dv' + (c.decided < 3 ? ' mu-low' : '') + '"><div class="dv-nm" data-card="' + esc2(c.name) + '">' + esc2(c.name) + '</div>' +
         '<div class="dv-track"><div class="mid"></div><div class="dv-seg ' + (pos ? 'pos' : 'neg') + '" style="width:' + segW + '%"></div></div>' +
         '<div class="dv-pc ' + (pos ? 'good' : 'bad') + '">' + c.winrate + '%</div><div class="dv-vl">' + c.gamesWon + 'V·' + c.gamesLost + 'D</div></div>';
-    }).join('') + '<div class="note">Winrate des parties où la carte a été jouée. Les faibles échantillons (&lt; 3 parties) sont grisés — ajuste le seuil ci-dessus.</div>';
+    }).join('') + '<div class="note">Winrate des parties où la carte était <b>dans ton deck</b> (stats officielles Talishar : toute la liste de départ, que la carte ait été jouée, bloquée, pitchée ou jamais piochée). Les faibles échantillons (&lt; 3 parties) sont grisés — ajuste le seuil ci-dessus.</div>';
   }
   const pct1 = v => Math.round(v * 10) / 10 + '%';
   // Valeur numérique d'une cellule DANS LE MODE COURANT (total / par partie / %).
@@ -774,7 +863,7 @@
   }
   function gcardHTML(e) {
     const rec = e.record, me = myHeroOf(rec) || '?', op = oppHeroOf(rec) || '?', o = outcome(rec), dr = isDraw(rec), cls = verdictCls(o, dr);
-    const sub = [rec.format, fmtDate(dateOf(rec)), turnsOf(rec) + ' t', firstPlayerOf(rec) === false ? '2e' : (firstPlayerOf(rec) ? 'init.' : null)].filter(Boolean).concat(isVsAI(rec) ? ['🤖'] : []).join(' · ');
+    const sub = [formatLabel(rec.format), fmtDate(dateOf(rec)), turnsOf(rec) + ' t', firstPlayerOf(rec) === false ? '2e' : (firstPlayerOf(rec) ? 'init.' : null)].filter(Boolean).concat(isVsAI(rec) ? ['🤖'] : []).join(' · ');
     return '<div class="gcard ' + cls + (e.favorite ? ' isfav' : '') + selCls(e) + '" data-id="' + esc2(e.gameId) + '"><div class="duo">' + avatarHTML(me, 'mini') + avatarHTML(op, 'mini opp') + '</div>' +
       '<div class="body"><div class="mu" title="' + esc2(me + ' vs ' + op) + '"><span class="me">' + esc2(me) + '</span><span class="vs">vs</span><span class="op">' + esc2(op) + '</span></div>' +
       '<div class="gsub">' + esc2(sub) + '</div>' + tagsRowHTML(e) + '</div>' +
@@ -788,7 +877,7 @@
       if (state.res === 'win' && o !== true) return false;
       if (state.res === 'loss' && o !== false) return false;
       if (state.fav && !e.favorite) return false;
-      if (qn) { const hay = searchKey([myHeroOf(e.record), oppHeroOf(e.record), e.record.format].concat(entryTags(e)).filter(Boolean).join(' ')); if (hay.indexOf(qn) < 0) return false; }
+      if (qn) { const hay = searchKey([myHeroOf(e.record), oppHeroOf(e.record), e.record.format, formatLabel(e.record.format)].concat(entryTags(e)).filter(Boolean).join(' ')); if (hay.indexOf(qn) < 0) return false; }
       return true;
     });
   }
@@ -870,7 +959,7 @@
   function updateFormatFacets() {
     const sel = D.getElementById('hxFormat'); if (!sel) return;
     const fmts = _L.facets.formats;
-    sel.innerHTML = '<option value="">Tous formats</option>' + fmts.map(f => '<option value="' + esc2(f) + '">' + esc2(f) + '</option>').join('');
+    sel.innerHTML = '<option value="">Tous formats</option>' + fmts.map(f => '<option value="' + esc2(f) + '">' + esc2(formatLabel(f)) + '</option>').join('');
     sel.value = state.format;
   }
   // Filtre « tag » : masqué tant qu'aucune partie n'est étiquetée (n'encombre
@@ -913,7 +1002,7 @@
     updateFormatFacets(); updateOppFacets(); updateTagFacets();
     _A = statsAgg();
     themeHero(); syncFilters();
-    renderCarousel(); renderStats(); renderHistory();
+    renderCarousel(); renderStats(); renderHistory(); renderExcluded();
   }
 
   // ---------- Métadonnées : favori + tags (édition depuis l'historique) ----------
@@ -1123,6 +1212,17 @@
       const item = e.target.closest('[data-id]');
       if (item) { const en = _entries.find(x => String(x.gameId) === item.dataset.id); if (en && _onOpen) _onOpen(en); }
     });
+    host.querySelector('#hxMuSort').addEventListener('click', e => {
+      const b = e.target.closest('button[data-s]'); if (!b) return;
+      e.stopPropagation(); state.muSort = b.dataset.s; renderMatchups();
+    });
+    host.querySelector('#hxBad').addEventListener('click', e => {
+      if (e.target.closest('#hxBadToggle')) { state.badOpen = !state.badOpen; renderExcluded(); return; }
+      const op = e.target.closest('[data-bad-open]');
+      if (op) { const x = ((_L && _L.excluded) || []).find(y => String(y.gameId) === op.dataset.badOpen); if (x && _onOpen) _onOpen(x.entry); return; }
+      const del = e.target.closest('[data-bad-del]');
+      if (del && _onDelete) _onDelete(del.dataset.badDel);
+    });
     // Desktop : agrandir un panneau (⤢) + bascule Cartes qui gagnent / Performance.
     host.querySelectorAll('.hx-expand').forEach(b => b.addEventListener('click', () => setMax(host, b.dataset.max)));
     const ctog = host.querySelector('#hxCardToggle');
@@ -1149,6 +1249,6 @@
   function refresh() { if (_built) renderAll(); }
 
   // Exports : cœur d'agrégation (Node + navigateur) + API de rendu (navigateur).
-  root.Dashboard = { aggregate, cardCellValue, searchKey, trendVerdict, toast, outcome, oppHeroOf, dateOf, mount, refresh, getHero: function () { return state.hero; }, applyHeroTheme: themeFor, restoreTheme: function () { themeFor(state.hero); } };
+  root.Dashboard = { aggregate, cardCellValue, searchKey, trendVerdict, rollingTrend, sortMatchups, formatLabel, toast, outcome, oppHeroOf, dateOf, mount, refresh, getHero: function () { return state.hero; }, applyHeroTheme: themeFor, restoreTheme: function () { themeFor(state.hero); } };
   if (typeof module === 'object' && module.exports) module.exports = root.Dashboard;
 })(typeof self !== 'undefined' ? self : this);

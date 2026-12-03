@@ -3639,6 +3639,51 @@ console.log('Audit lot 2 (Déroulé) —');
   eq(r.turns.find(x => x.turnNumber === 1).durationSec, null, 'Déroulé : pas de durée mesurée → null (pas « 0 s »)');
 })();
 
+// ---------- Lot 5 de l'audit (statistiques) ----------
+console.log('Audit lot 5 (statistiques) —');
+(function () {
+  const D = require('../js/dashboard.js');
+  // Tendance = moyenne glissante sur 20 parties décidées (le cumul s'aplatissait).
+  const items = [];
+  for (let i = 0; i < 40; i++) items.push({ date: '2026-01-01', o: i < 20 });   // 20 V puis 20 D
+  items.splice(5, 0, { date: '2026-01-01', o: null });                          // non décidée : ignorée
+  const t = D.rollingTrend(items, 20);
+  eq(t.length, 40, 'tendance glissante : un point par partie décidée');
+  eq(t[0].window, 1, 'tendance glissante : fenêtre partielle au début');
+  eq(t[19].winrate, 100, 'tendance glissante : 20 V → 100 %');
+  eq(t[29].winrate, 50, 'tendance glissante : 10 V + 10 D dans la fenêtre → 50 %');
+  eq(t[39].winrate, 0, 'tendance glissante : 20 dernières perdues → 0 % (le cumul afficherait 50 %)');
+  eq(t[39].window, 20, 'tendance glissante : fenêtre plafonnée à 20');
+  eq(t[39].n, 40, 'tendance glissante : n = rang de la partie décidée');
+  // Matchups : le plus joué d'abord, puis winrate ; tri « winrate » conservé.
+  const rows = [
+    { hero: 'Solo', games: 1, decided: 1, winrate: 100 },
+    { hero: 'Jarl', games: 31, decided: 31, winrate: 55 },
+    { hero: 'Boltyn', games: 31, decided: 30, winrate: 60 },
+    { hero: 'Nuu', games: 5, decided: 5, winrate: 20 }
+  ];
+  eq(D.sortMatchups(rows, 'games').map(r => r.hero).join(','), 'Jarl,Boltyn,Nuu,Solo', 'matchups : triés par nombre de parties');
+  eq(D.sortMatchups(rows, 'winrate').map(r => r.hero).join(','), 'Solo,Boltyn,Jarl,Nuu', 'matchups : tri par winrate disponible');
+  eq(rows[0].hero, 'Solo', 'matchups : le tri ne modifie pas le tableau source');
+  // Formats lisibles ; code inconnu affiché tel quel.
+  eq(D.formatLabel('cc'), 'Classic Constructed', 'format : cc');
+  eq(D.formatLabel('compcc'), 'CC compétitif', 'format : compcc');
+  eq(D.formatLabel('futuresage'), 'Silver Age futur', 'format : futuresage');
+  eq(D.formatLabel('SAGE'), 'Silver Age', 'format : insensible à la casse');
+  eq(D.formatLabel('nouveauformat'), 'nouveauformat', 'format : code inconnu tel quel');
+  eq(D.formatLabel(null), '', 'format : absent → vide');
+  // Parties mal analysées : hors stats mais listées avec leur raison.
+  const ok = { gameId: '1', record: { players: { me: { hero: 'A' }, opp: { hero: 'B' } }, endStats: { winner: 'me' }, health: { ok: true, issues: [] } } };
+  const bad = { gameId: '2', record: { players: { me: { hero: 'A' }, opp: { hero: '?' } }, health: { ok: false, issues: ['Joueurs non résolus.'] } } };
+  const A = D.aggregate([ok, bad], { includeAI: true });
+  eq(A.global.games, 1, 'parties exclues : hors statistiques');
+  eq(A.excluded.length, 1, 'parties exclues : listées à part');
+  eq(A.excluded[0].gameId, '2', 'parties exclues : identifiant');
+  eq(A.excluded[0].issues[0], 'Joueurs non résolus.', 'parties exclues : raison (health.issues)');
+  assert(A.excluded[0].entry === bad, 'parties exclues : entrée d\'origine (pour l\'ouvrir)');
+  eq(A.trendWindow, 20, 'tendance : fenêtre exposée (20)');
+})();
+
 // ---------- Bilan ----------
 replayGrabberTests().catch(e => { failed++; console.error('  ✗ replay grabber : ' + e.stack); })
   .then(() => heroImageTests()).catch(e => { failed++; console.error('  ✗ images héros : ' + e.stack); })
