@@ -1695,7 +1695,7 @@ header .brand{margin-bottom:0}
 
 .fmenu{position:absolute; top:calc(100% + 8px); right:0; width:330px; max-width:calc(100vw - 24px);
   z-index:60; background:var(--panel-2); border:1px solid var(--line-2); border-radius:12px;
-  padding:14px; box-shadow:0 12px 34px rgba(0,0,0,.55)}
+  padding:14px; box-shadow:0 12px 34px rgba(0,0,0,.55); max-height:calc(100vh - 80px); overflow:auto}
 /* Mobile : le header passe en colonne (flex-wrap) et l'avatar se cale à GAUCHE.
    Ancré à right:0, le menu (330px) partait alors hors de l'écran par la gauche.
    On l'ancre donc à gauche pour qu'il s'ouvre vers l'intérieur de l'écran. */
@@ -1762,3 +1762,30 @@ header .brand{margin-bottom:0}
   .fm-x,.fmenu .see,.fm-link{min-height:36px;min-width:36px}
   .fmenu .btn{min-height:40px}
 }
+
+/* ---------- Fenêtres intégrées (js/ui.js : alert / confirm / prompt) ---------- */
+.ui-dlg-back{position:fixed; inset:0; z-index:10000; background:rgba(4,6,10,.72); display:flex; align-items:center; justify-content:center; padding:16px}
+.ui-dlg{width:100%; max-width:26rem; background:var(--panel-2); border:1px solid var(--line-2); border-radius:12px;
+  padding:18px 18px 14px; color:var(--text); box-shadow:0 18px 48px rgba(0,0,0,.55); font:15px/1.5 Inter,system-ui,sans-serif}
+.ui-dlg.ui-danger{border-color:rgba(224,85,90,.6)}
+.ui-dlg-t{margin:0 0 8px; font:600 1.02rem Inter,system-ui,sans-serif; color:var(--gold)}
+.ui-danger .ui-dlg-t{color:var(--red)}
+.ui-dlg-m{color:var(--text); overflow-wrap:anywhere; max-height:60vh; overflow:auto}
+.ui-dlg-m code,.ui-dlg-m .ui-code{font-family:'JetBrains Mono',monospace; color:var(--gold); word-break:break-all}
+.ui-dlg-in{display:block; width:100%; margin-top:12px; background:var(--panel); border:1px solid var(--line-2); color:var(--text);
+  border-radius:8px; padding:9px 10px; font:15px 'JetBrains Mono',monospace}
+.ui-dlg-in:focus{outline:2px solid var(--gold-dim); outline-offset:1px}
+.ui-dlg-b{display:flex; justify-content:flex-end; gap:8px; margin-top:16px; flex-wrap:wrap}
+.ui-btn{min-height:40px; padding:8px 16px; border-radius:8px; border:1px solid var(--line-2); background:var(--panel); color:var(--text); font:500 .92rem Inter,system-ui,sans-serif; cursor:pointer}
+.ui-btn:hover{border-color:var(--gold-dim)}
+.ui-btn:focus-visible{outline:2px solid var(--gold); outline-offset:2px}
+.ui-btn.ui-ok{border-color:var(--gold-dim); color:var(--gold); background:var(--panel-3)}
+.ui-btn.ui-btn-danger{border-color:rgba(224,85,90,.7); color:#fff; background:#8e2d31}
+.ui-btn:disabled{opacity:.45; cursor:not-allowed}
+/* Actions du compte dans le menu avatar (lot 5 : tout le compte au même endroit). */
+.fm-item{display:block; width:100%; text-align:left; background:none; border:none; color:var(--text);
+  font:inherit; font-size:.86rem; padding:8px 6px; border-radius:6px; cursor:pointer; min-height:36px}
+.fm-item:hover,.fm-item:focus-visible{background:var(--panel-3)}
+.fm-item.fm-danger{color:var(--red)}
+.fmenu .fm-lbl .fm-muted{text-transform:none; letter-spacing:0}
+.avatar-btn:focus-visible,.fm-item:focus-visible,.fmenu button:focus-visible{outline:2px solid var(--gold); outline-offset:2px}
