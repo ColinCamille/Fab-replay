@@ -212,6 +212,11 @@ des parties d'un **ami accepté**).
 
 - App perso, budget LLM limité → **aller droit au but**, corriger + tester +
   commit + push, pas de blabla. Français.
+- **Toute liste de deck** donnée à Camille s'accompagne d'un bloc de code au **format
+  d'import Fabrary** (fabrary.net → Decks → Import) : `Name: …` / `Hero: …` / `Format: Classic
+  Constructed` (ou `Silver Age`), ligne vide, `Arena cards` + armes/équipements, ligne vide,
+  `Deck cards` + `Nx Nom (red|yellow|blue)` par carte. Générateur :
+  `meta_lists.fabrary_text()` du dépôt `fab-insights` (`cardId` Talishar acceptés).
 - Pour un bug spécifique à une partie, demander le **⬇ Log brut** (.txt) : il
   contient tous les blocs (`RAW CHATLOG`, `COMBAT CHAIN`, `HERO FORMS`, `END GAME
   STATS`) nécessaires pour reproduire.
