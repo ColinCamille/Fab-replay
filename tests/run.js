@@ -47,6 +47,23 @@ eq(dEq.type, 'destroyed', 'classifyLine: type destroyed');
 eq(dEq.card, 'Helm of Might and Magic', 'classifyLine: nom de l\'équipement détruit');
 eq(Parser.classifyLine('Lightning Surge was destroyed from the arsenal').type, 'destroyed', 'classifyLine: destroyed (arsenal) aussi capté');
 eq(Parser.classifyLine('Nimblism was banished.').type !== 'destroyed', true, 'classifyLine: « banished » ≠ destroyed');
+// Provenance des cartes jouées (format Talishar du 11/12/2026 : « … from hand »…).
+{
+  const c = (l) => Parser.classifyLine(l);
+  const h = c('Olympia Prized Fighter played Heads Up from hand');
+  eq(h.type + '|' + h.card + '|' + h.from + '|' + h.fromArsenal, 'played|Heads Up|hand|false', 'PROVENANCE : « from hand » retiré du nom, from=hand');
+  eq(c('Olympia Prized Fighter pitched Golden Company from hand').card, 'Golden Company', 'PROVENANCE : pitch « from hand »');
+  const g = c('Viserai The Forsaken played Shadow of Ursur from graveyard');
+  eq(g.card + '|' + g.from, 'Shadow of Ursur|graveyard', 'PROVENANCE : cimetière');
+  eq(c('Vynnset played Bloodspill Invocation from banish').from, 'banish', 'PROVENANCE : bannissement');
+  eq(c("Kayo played Rally the Rearguard from their opponent's arsenal").card, 'Rally the Rearguard', 'PROVENANCE : arsenal adverse');
+  eq(c('Dash I/O played Zipper Hit from the top of their deck').from, 'deck', 'PROVENANCE : dessus du deck');
+  const a = c('Kayo played Pummel from arsenal');
+  eq(a.card + '|' + a.fromArsenal, 'Pummel|true', 'PROVENANCE : « from arsenal » inchangé');
+  eq(c('Kayo played Pummel').from === undefined && c('Kayo played Pummel').card === 'Pummel', true, 'PROVENANCE : ancien format sans suffixe inchangé');
+  const bl = c('Kayo blocked with Snapdragon Scalers from hand');
+  eq(bl.type + '|' + (bl.cards || []).join(','), 'blocked|Snapdragon Scalers', 'PROVENANCE : réaction de défense « from hand »');
+}
 
 // normName : tiret ≡ espace (« Under the Trap-Door » log vs « Under The Trap
 // Door » repli DOM du grabber, qui perd le tiret) — sans ça, main dupliquée.

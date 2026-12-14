@@ -22,7 +22,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const SCHEMA_VERSION = 18;  // v18 : Viserai usurpe (transform), ð = d, durées 0 s retirées ; v17 : pertes de vie, révélations sans joueur, blocages « … and … », forfait, undo consenti, PV finaux, formes transformées (audit lot 2)
+  const SCHEMA_VERSION = 19;  // v19 : provenance « from hand/banish/graveyard… » (Talishar, 11/12/2026) retirée du nom de carte → event.from ; v18 : Viserai usurpe (transform), ð = d, durées 0 s retirées ; v17 : pertes de vie, révélations sans joueur, blocages « … and … », forfait, undo consenti, PV finaux, formes transformées (audit lot 2)
   // v16 : endStats.firstPlayer = indicateur 0/1 (J2 qui commence n'était jamais « premier »)
   // v15 : préfixe emoji retiré de `player` (« 🏳️ X conceded », « 💚 X gained N life ») → bon camp
                              // v14 : NULLE (winner = 0, « Offer/Claim Draw ») → result.draw, ni victoire ni défaite
@@ -100,8 +100,27 @@
     return out;
   }
 
+  // Provenance d'une carte jouée : depuis le 11/12/2026 (commit Talishar « Clean up
+  // play card logs », PlayCard() de NetworkingLibraries.php), CHAQUE ligne jouée/
+  // pitchée/activée finit par sa zone d'origine (« … played X from hand »). Avant,
+  // seuls « from arsenal », « from their opponent's arsenal » et « from the top of
+  // their deck » existaient. On ramène la ligne à l'ancien format (« from arsenal »
+  // gardé tel quel : règle dédiée) et la zone passe dans event.from.
+  const PLAY_SOURCES = {
+    'hand': 'hand', 'banish': 'banish', 'graveyard': 'graveyard',
+    "their opponent's arsenal": 'theirArsenal', "their opponent's banish": 'theirBanish',
+    'the top of their deck': 'deck',
+  };
+  const PLAY_SOURCE_RE = /^(.+? (?:played|pitched|activated|blocked with) .+?) from (hand|banish|graveyard|their opponent's arsenal|their opponent's banish|the top of their deck)$/;
+  function splitPlaySource(line) {
+    const m = typeof line === 'string' ? line.match(PLAY_SOURCE_RE) : null;
+    return m ? { line: m[1], from: PLAY_SOURCES[m[2]] } : { line, from: null };
+  }
+
   function classifyLine(line) {
-    const ev = classifyLineRaw(line);
+    const sp = splitPlaySource(line);
+    const ev = classifyLineRaw(sp.line);
+    if (ev && sp.from && /^(?:played|pitched|activated|blocked)$/.test(ev.type)) ev.from = sp.from;
     if (ev && typeof ev.player === 'string') ev.player = cleanPlayerName(ev.player);
     return ev;
   }
@@ -907,6 +926,8 @@
       // your opponent »). Le grabber le filtre déjà à la capture ; on le refait
       // ici au cas où un raw ancien déjà stocké serait ré-importé.
       if (/^chain link \d+/i.test(l)) continue;
+      // Garde le texte d'origine (provenance comprise) : classifyLine la lit pour
+      // event.from ; les autres lectures de logLines retirent le suffixe elles-mêmes.
       logLines.push(l);
     }
 
@@ -1012,7 +1033,7 @@
     // activées + équipement. Posé le temps du découpage des lignes, puis remis à null.
     blockKnownNames = new Set();
     if (Array.isArray(rawChatLog)) rawChatLog.forEach(en => { SHOWDETAIL_RE.lastIndex = 0; let sm; const raw = String(en == null ? '' : en); while ((sm = SHOWDETAIL_RE.exec(raw))) blockKnownNames.add(normName(sm[2])); });
-    logLines.forEach(l => { const am = l.match(/ (?:played|pitched|activated) (.+?)(?: from arsenal)?$/); if (am) blockKnownNames.add(normName(am[1])); });
+    logLines.forEach(l => { const am = splitPlaySource(l).line.match(/ (?:played|pitched|activated) (.+?)(?: from arsenal)?$/); if (am) blockKnownNames.add(normName(am[1])); });
     [meta.myEquipment, meta.oppEquipment].forEach(eq => Object.values(eq || {}).forEach(e => { if (e && e.name) blockKnownNames.add(normName(e.name)); }));
     blockKnownNames.forEach(n => { if (!/ and |, /.test(n)) blockKnownNames.delete(n); });
 
@@ -1107,7 +1128,7 @@
       for (const c of Array.from(myEq)) { if (opEq.has(c)) { myEq.delete(c); opEq.delete(c); } }
       if (myEq.size || opEq.size) {
         for (const l of logLines) {
-          const m = l.match(/^(.+?) (?:activated|blocked with) (.+)$/);
+          const m = splitPlaySource(l).line.match(/^(.+?) (?:activated|blocked with) (.+)$/);
           if (!m) continue;
           const who = m[1].trim();
           if (names.indexOf(who) < 0) continue;
@@ -1645,7 +1666,7 @@
       //    tous joueurs confondus et certaines cartes récurrent → ne PAS exclure
       //    la partie du dashboard pour ça.
       const played = {};
-      logLines.forEach(l => { const m = l.match(/ played (.{4,60})$/); if (m) { const k = normName(m[1]); played[k] = (played[k] || 0) + 1; } });
+      logLines.forEach(l => { const m = splitPlaySource(l).line.replace(/ from arsenal$/, '').match(/ played (.{4,60})$/); if (m) { const k = normName(m[1]); played[k] = (played[k] || 0) + 1; } });
       const heavy = Object.keys(played).filter(k => played[k] >= 6).sort((a, b) => played[b] - played[a]);
       if (heavy.length >= 3)
         flagHealth('Duplication probable du journal : ' + heavy.length + ' cartes jouées 6+ fois (ex. « ' + heavy[0] + ' » ×' + played[heavy[0]] + ').');

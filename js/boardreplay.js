@@ -296,6 +296,9 @@
       (t.events || []).forEach(e => {
         if (e.player !== MY || !e.card) return;
         if (e.type === 'played' && e.fromArsenal) { const k = norm(e.card); arsK[k] = (arsK[k] || 0) + 1; return; }
+        // Provenance connue (Talishar ≥ 11/12/2026) : une carte jouée du cimetière,
+        // du bannissement ou du deck n'était pas en main.
+        if (e.from && e.from !== 'hand') return;
         if (e.type === 'played' || e.type === 'pitched') { const k = norm(e.card); (need[k] = need[k] || { nm: e.card, n: 0 }).n++; }
       });
       // Retire les cartes d'arsenal (évite qu'une carte apparaisse en main ET en arsenal).
@@ -507,6 +510,7 @@
           const cnt = {};
           (t.events || []).forEach(ev => {
             if (sideOf(ev.player) !== 'me') return;
+            if (ev.from && ev.from !== 'hand') return;   // jouée hors de la main (provenance connue)
             if ((ev.type === 'played' && !ev.fromArsenal) || ev.type === 'pitched') { const k = norm(ev.card); (cnt[k] = cnt[k] || { nm: ev.card, n: 0 }).n++; }
           });
           Object.keys(cnt).forEach(k => { const have = hand0.filter(c => norm(c) === k).length; for (let m = have; m < cnt[k].n; m++) hand0.push(cnt[k].nm); });
